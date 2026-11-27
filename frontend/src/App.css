@@ -147,6 +147,26 @@ button {
   font-weight: 600;
 }
 
+.topbar-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: auto;
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.topbar-clock time {
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-clock span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .avatar {
   background: var(--secondary);
   color: var(--ink);
@@ -1738,6 +1758,7 @@ button {
 
   .user-menu {
     gap: 7px;
+    margin-left: 0;
   }
 
   .user-menu>span {
@@ -1789,6 +1810,7 @@ button {
 @media (max-width: 640px) {
   .topbar {
     padding: 10px 12px;
+    gap: 8px;
   }
 
   .brand {
@@ -1806,6 +1828,14 @@ button {
 
   .user-menu .text-button {
     padding: 4px;
+  }
+
+  .topbar-clock {
+    font-size: 10px;
+  }
+
+  .topbar-clock span {
+    display: none;
   }
 
   .workspace {

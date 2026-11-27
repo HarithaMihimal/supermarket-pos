@@ -20,3 +20,7 @@ The backend exposes these authenticated endpoints under `/api/purchases`. Migrat
 Branch inventory, sales, reports, purchases, and shop settings are scoped to the signed-in user's branch. Administrators can create branches and assign manager or cashier accounts from **Branches & users**. Managers and administrators can transfer available stock from their branch to another branch; both inventory balances and the paired stock movements are updated transactionally. Transfer history is visible to both the sending and receiving branches.
 
 Migration `015_multi_branch.sql` backfills branch inventory for existing catalog items and creates the stock transfer tables.
+
+## Time zones and date handling
+
+The application stores event timestamps as PostgreSQL `TIMESTAMPTZ` values, so each event represents one absolute instant. The browser sends its IANA time zone with API requests; timestamps, daily dashboard totals, and date-based report filters are then displayed or calculated in that zone. The live clock in the top bar shows the browser's local date, time, and time zone. Date-only values such as purchase order dates remain calendar dates and are not converted between zones.

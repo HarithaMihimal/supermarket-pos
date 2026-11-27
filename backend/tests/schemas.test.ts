@@ -6,6 +6,7 @@ import { productSchema } from '../src/schemas/productSchema';
 import { inventoryAdjustmentSchema, stockTransferSchema } from '../src/schemas/inventorySchema';
 import { reportQuerySchema } from '../src/schemas/reportSchema';
 import { salesHistoryQuerySchema } from '../src/schemas/salesHistorySchema';
+import { getLocalDate, parseTimeZone } from '../src/utils/timeZone';
 
 test('login schema rejects malformed credentials', () => {
   assert.equal(loginSchema.safeParse({ email: 'not-an-email', password: '' }).success, false);
@@ -106,3 +107,29 @@ test('report query rejects invalid dates and reversed ranges', () => {
     to: '2026-10-01',
   }).success, false);
 });
+
+test('time zone validation accepts IANA zones and rejects invalid values', () => {
+  assert.equal(parseTimeZone('America/Los_Angeles'), 'America/Los_Angeles');
+  assert.equal(parseTimeZone('Asia/Tokyo'), 'Asia/Tokyo');
+  assert.equal(timeZoneParseFails('Not/A_Zone'), true);
+  assert.equal(timeZoneParseFails(undefined), true);
+});
+
+test('local dates are calculated in the requested time zone', () => {
+  const instant = new Date('2026-01-01T01:00:00.000Z');
+  assert.equal(getLocalDate(instant, 'America/Los_Angeles'), '2025-12-31');
+  assert.equal(getLocalDate(instant, 'Asia/Tokyo'), '2026-01-01');
+});
+
+function timeZoneParseFails(value: string | undefined) {
+  return !safeParseTimeZone(value);
+}
+
+function safeParseTimeZone(value: string | undefined) {
+  try {
+    parseTimeZone(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
