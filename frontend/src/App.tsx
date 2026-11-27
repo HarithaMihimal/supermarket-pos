@@ -191,7 +191,22 @@ const money = (value: number) => `LKR ${value.toLocaleString('en-LK', {
   maximumFractionDigits: 2,
 })}`;
 
+const formatDateTime = (value: string | Date) => new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+}).format(new Date(value));
+
 function App() {
+  const [clockNow, setClockNow] = useState(() => new Date());
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const clockDateFormatter = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }),
+    [],
+  );
+  const clockTimeFormatter = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' }),
+    [],
+  );
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<{ category_id: number; name: string }[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -285,6 +300,11 @@ function App() {
   const [branchLoading, setBranchLoading] = useState(false);
   const [transferLoading, setTransferLoading] = useState(false);
   const [transferSaving, setTransferSaving] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -917,7 +937,7 @@ function App() {
       return;
     }
     const lines = items.map(item => `<tr><td>${item.name}</td><td>${item.quantity} x ${money(Number(item.unit_price))}</td><td>${money(Number(item.subtotal ?? Number(item.unit_price) * Number(item.quantity)))}</td></tr>`).join('');
-    receiptWindow.document.write(`<html><head><title>Receipt #${saleId}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.meta{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Receipt #${saleId}<br>${new Date(createdAt).toLocaleString('en-LK')}<br>Cashier: ${cashierName}</p><table>${lines}</table><p class="total">Total: ${money(saleTotal)}<br>Paid: ${money(paid)}<br>Method: ${method}<br>${reference ? `Reference: ${reference}<br>` : ''}Change: ${money(Math.max(0, paid - saleTotal))}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
+    receiptWindow.document.write(`<html><head><title>Receipt #${saleId}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.meta{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Receipt #${saleId}<br>${formatDateTime(createdAt)}<br>Cashier: ${cashierName}</p><table>${lines}</table><p class="total">Total: ${money(saleTotal)}<br>Paid: ${money(paid)}<br>Method: ${method}<br>${reference ? `Reference: ${reference}<br>` : ''}Change: ${money(Math.max(0, paid - saleTotal))}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
     receiptWindow.document.close();
     receiptWindow.focus();
     receiptWindow.print();
@@ -933,7 +953,7 @@ function App() {
       const saleItem = sale.items.find(item => item.sale_item_id === returnItem.sale_item_id);
       return `<tr><td>${saleItem?.name ?? 'Returned item'}</td><td>${returnItem.quantity}</td><td>${money(returnItem.refund)}</td></tr>`;
     }).join('');
-    receiptWindow.document.write(`<html><head><title>Return #${returnResult.return_id}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.reason{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Return bill #${returnResult.return_id}<br>Original receipt #${sale.sale_id}<br>${new Date(returnResult.created_at).toLocaleString('en-LK')}<br>Processed by: ${user?.fullName ?? 'Cashier'}</p><table><tr><th>Item</th><th>Qty</th><th>Refund</th></tr>${items}</table><p class="total">Refund total: ${money(Number(returnResult.refund_amount))}<br>Refund method: ${returnResult.refund_method === 'bank_transfer' ? 'Bank transfer' : returnResult.refund_method[0].toUpperCase() + returnResult.refund_method.slice(1)}</p><p class="reason">Reason: ${returnResult.reason}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
+    receiptWindow.document.write(`<html><head><title>Return #${returnResult.return_id}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.reason{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Return bill #${returnResult.return_id}<br>Original receipt #${sale.sale_id}<br>${formatDateTime(returnResult.created_at)}<br>Processed by: ${user?.fullName ?? 'Cashier'}</p><table><tr><th>Item</th><th>Qty</th><th>Refund</th></tr>${items}</table><p class="total">Refund total: ${money(Number(returnResult.refund_amount))}<br>Refund method: ${returnResult.refund_method === 'bank_transfer' ? 'Bank transfer' : returnResult.refund_method[0].toUpperCase() + returnResult.refund_method.slice(1)}</p><p class="reason">Reason: ${returnResult.reason}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
     receiptWindow.document.close();
     receiptWindow.focus();
     receiptWindow.print();
@@ -1052,6 +1072,10 @@ function App() {
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><ShoppingCart size={20} /></div><span>Market<span className="brand-accent">Flow</span></span></div>
         <div className="store-status"><span className="status-dot" /> {shopSettings?.name ?? user.branchName ?? 'Main Branch'} <span className="status-divider" /> Register 01</div>
+        <div className="topbar-clock" aria-label={`Local date and time in ${timeZone}`}>
+          <time dateTime={clockNow.toISOString()}>{clockDateFormatter.format(clockNow)} · {clockTimeFormatter.format(clockNow)}</time>
+          <span>{timeZone}</span>
+        </div>
         <div className="user-menu"><button className="settings-trigger" onClick={() => void openSettings()} aria-label="Open shop settings"><Settings size={17} /></button><div className="avatar">{user.fullName.slice(0, 2).toUpperCase()}</div><span>{user.fullName}</span><button className="text-button" onClick={() => { localStorage.clear(); setUser(null); }}>Sign out</button></div>
       </header>
 
@@ -1072,7 +1096,7 @@ function App() {
         </aside>
 
         <main className="workspace">
-          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Date().toLocaleDateString('en-LK', { weekday: 'long', month: 'short', day: 'numeric' })}</div></div>
+          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(clockNow)}</div></div>
           {notice && <div className={`notice ${notice.type}`}><span>{notice.type === 'success' ? <CheckCircle2 size={18} /> : '!'}</span>{notice.text}</div>}
 
           {view === 'branches' ? <div className="dashboard-content">
@@ -1115,7 +1139,7 @@ function App() {
               <button className="small-button" disabled={transferSaving || !branches.some(branch => branch.branch_id !== user.branchId)}>{transferSaving ? 'Transferring...' : 'Transfer stock'}</button>
             </form>
             <div className="panel-heading"><div><h2>Recent transfers</h2><p>Transfers sent from or received by this branch</p></div></div>
-            {transferLoading ? <div className="dashboard-empty">Loading transfers...</div> : <div className="inventory-list">{stockTransfers.map(transfer => <div className="inventory-row" key={transfer.transfer_id}><div><strong>#{transfer.transfer_id} · {transfer.source_branch} → {transfer.destination_branch}</strong><span>{transfer.items.map(item => `${item.product_name}: ${item.quantity}`).join(' · ')}{transfer.note ? ` · ${transfer.note}` : ''}</span></div><div className="stock-value"><strong>{transfer.transferred_by}</strong><span>{new Date(transfer.created_at).toLocaleString('en-LK')}</span></div></div>)}{!stockTransfers.length && <div className="empty-state">No stock transfers recorded yet.</div>}</div>}
+            {transferLoading ? <div className="dashboard-empty">Loading transfers...</div> : <div className="inventory-list">{stockTransfers.map(transfer => <div className="inventory-row" key={transfer.transfer_id}><div><strong>#{transfer.transfer_id} · {transfer.source_branch} → {transfer.destination_branch}</strong><span>{transfer.items.map(item => `${item.product_name}: ${item.quantity}`).join(' · ')}{transfer.note ? ` · ${transfer.note}` : ''}</span></div><div className="stock-value"><strong>{transfer.transferred_by}</strong><span>{formatDateTime(transfer.created_at)}</span></div></div>)}{!stockTransfers.length && <div className="empty-state">No stock transfers recorded yet.</div>}</div>}
           </section> : view === 'purchases' ? <section className="catalog-panel panel">
             <div className="panel-heading"><div><h2>Supplier records</h2><p>Maintain suppliers and track purchase costs</p></div><button className="icon-button" onClick={() => void refreshPurchases()} aria-label="Refresh purchasing"><RefreshCw size={16} /></button></div>
             {purchaseLoading && <div className="dashboard-empty">Loading purchasing data...</div>}
@@ -1227,14 +1251,14 @@ function App() {
                 const expanded = expandedSaleId === sale.sale_id;
                 return <div className={`sale-entry ${expanded ? 'expanded' : ''}`} key={sale.sale_id}>
                   <button className="sale-row" onClick={() => void toggleSaleDetails(sale.sale_id)} aria-expanded={expanded}>
-                    <div><strong>Sale #{sale.sale_id}</strong><span>{new Date(sale.created_at).toLocaleString('en-LK')} · {sale.cashier}</span></div>
+                    <div><strong>Sale #{sale.sale_id}</strong><span>{formatDateTime(sale.created_at)} · {sale.cashier}</span></div>
                     <div><strong>{money(Number(sale.total_amount))}</strong><span>{sale.item_count} item{sale.item_count === 1 ? '' : 's'}</span></div>
                     <div><span className="payment-badge">{sale.payment_method === 'bank_transfer' ? 'Transfer' : sale.payment_method[0].toUpperCase() + sale.payment_method.slice(1)}</span><span className="sale-status">{sale.status}</span></div>
                     <div className="sale-paid"><strong>Paid {money(Number(sale.amount_paid))}</strong><span>Change {money(Number(sale.change_amount))}</span><span className="sale-expand">{expanded ? 'Hide details' : 'View details'} {expanded ? '▲' : '▼'}</span></div>
                   </button>
                   {expanded && <div className="sale-details">
                     {saleDetailLoading === sale.sale_id && <div className="detail-loading">Loading transaction details...</div>}
-                    {detail && <><div className="detail-header"><div><strong>Transaction details</strong><span>Payment completed {new Date(detail.paid_at).toLocaleString('en-LK')}</span></div><button className="small-button" onClick={() => printReceipt(detail.sale_id, detail.items, Number(detail.amount_paid), detail.payment_method, Number(detail.total_amount), detail.payment_reference, detail.cashier, detail.created_at)}>Print receipt</button></div>
+                    {detail && <><div className="detail-header"><div><strong>Transaction details</strong><span>Payment completed {formatDateTime(detail.paid_at)}</span></div><button className="small-button" onClick={() => printReceipt(detail.sale_id, detail.items, Number(detail.amount_paid), detail.payment_method, Number(detail.total_amount), detail.payment_reference, detail.cashier, detail.created_at)}>Print receipt</button></div>
                       <div className="detail-grid"><div><span>Cashier</span><strong>{detail.cashier}</strong><small>{detail.cashier_email}</small></div><div><span>Payment method</span><strong>{detail.payment_method === 'bank_transfer' ? 'Bank transfer' : detail.payment_method[0].toUpperCase() + detail.payment_method.slice(1)}</strong><small>{detail.payment_reference ? `Reference: ${detail.payment_reference}` : 'No reference recorded'}</small></div><div><span>Payment breakdown</span><strong>Paid {money(Number(detail.amount_paid))}</strong><small>Change {money(Number(detail.change_amount))}</small></div></div>
                       <div className="detail-items"><div className="detail-item-row detail-item-head"><span>Item</span><span>Qty</span><span>Unit price</span><span>Subtotal</span></div>{detail.items.map(item => <div className="detail-item-row" key={item.sale_item_id}><div><strong>{item.name}</strong><small>Barcode: {item.barcode}</small></div><span>{item.quantity}</span><span>{money(Number(item.unit_price))}</span><strong>{money(Number(item.subtotal))}</strong></div>)}</div>
                       <div className="detail-total"><span>Sale total</span><strong>{money(Number(detail.total_amount))}</strong></div>
@@ -1250,7 +1274,7 @@ function App() {
               <button className="small-button" disabled={returnLoading}>{returnLoading ? 'Searching...' : 'Search receipt'}</button>
             </form>
             {returnSale && <div className="return-receipt">
-              <div className="return-receipt-header"><div><strong>Receipt #{returnSale.sale_id}</strong><span>{new Date(returnSale.created_at).toLocaleString('en-LK')} · {returnSale.cashier}</span></div><span className="payment-badge">{returnSale.payment_method === 'bank_transfer' ? 'Transfer' : returnSale.payment_method}</span></div>
+              <div className="return-receipt-header"><div><strong>Receipt #{returnSale.sale_id}</strong><span>{formatDateTime(returnSale.created_at)} · {returnSale.cashier}</span></div><span className="payment-badge">{returnSale.payment_method === 'bank_transfer' ? 'Transfer' : returnSale.payment_method}</span></div>
               <div className="return-items">{returnSale.items.map(item => {
                 const unavailable = item.returnable_quantity <= 0;
                 return <div className={`return-item ${unavailable ? 'unavailable' : ''}`} key={item.sale_item_id}>

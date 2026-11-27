@@ -7,8 +7,8 @@ export function createSale(data: AuthorizedSaleInput) {
   return saleRepository.createSale(data);
 }
 
-export function listSales(query: SalesHistoryQuery) {
-  return saleRepository.listSales(query);
+export function listSales(query: SalesHistoryQuery, timeZone: string) {
+  return saleRepository.listSales(query, timeZone);
 }
 
 export async function getSaleDetails(saleId: number, branchId: number) {

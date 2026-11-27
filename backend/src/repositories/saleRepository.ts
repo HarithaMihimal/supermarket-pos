@@ -104,8 +104,8 @@ export async function createSale(data: AuthorizedSaleInput) {
   }
 }
 
-export async function listSales(query: SalesHistoryQuery) {
-  const values: (string | number)[] = [query.branch_id];
+export async function listSales(query: SalesHistoryQuery, timeZone: string) {
+  const values: (string | number)[] = [query.branch_id, timeZone];
   const filters = ['s.branch_id = $1'];
 
   if (query.search) {
@@ -118,11 +118,11 @@ export async function listSales(query: SalesHistoryQuery) {
   }
   if (query.from) {
     values.push(query.from);
-    filters.push(`s.created_at >= $${values.length}::date`);
+    filters.push(`s.created_at >= ($${values.length}::date::timestamp AT TIME ZONE $2)`);
   }
   if (query.to) {
     values.push(query.to);
-    filters.push(`s.created_at < ($${values.length}::date + INTERVAL '1 day')`);
+    filters.push(`s.created_at < (($${values.length}::date + 1)::timestamp AT TIME ZONE $2)`);
   }
 
   values.push(query.limit);
