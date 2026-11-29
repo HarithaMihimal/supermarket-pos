@@ -3,6 +3,12 @@ import { AuthorizedSaleInput } from '../schemas/saleSchema';
 import { SalesHistoryQuery } from '../schemas/salesHistorySchema';
 import { AppError } from '../utils/AppError';
 
+type SaleCustomer = {
+  loyalty_points: number | string;
+  credit_limit: number | string;
+  account_balance: number | string;
+};
+
 export async function createSale(data: AuthorizedSaleInput) {
   const client = await pool.connect();
 
@@ -45,17 +51,68 @@ export async function createSale(data: AuthorizedSaleInput) {
     });
 
     total = Math.round(total * 100) / 100;
-    if (data.amount_paid < total) {
-      throw new AppError(400, 'Payment amount is less than the sale total');
+    let customer: SaleCustomer | null = null;
+    let redemptionValue = 0;
+    if (data.customer_id) {
+      const customerResult = await client.query(
+        'SELECT * FROM customers WHERE customer_id = $1 AND branch_id = $2 AND active = TRUE FOR UPDATE',
+        [data.customer_id, data.branch_id],
+      );
+      if (!customerResult.rowCount) throw new AppError(400, 'Customer is unavailable');
+      const lockedCustomer: SaleCustomer = customerResult.rows[0];
+      customer = lockedCustomer;
+
+      const requestedRedemption = data.loyalty_points_redeemed ?? 0;
+      if (requestedRedemption < 0 || requestedRedemption % 100 !== 0) {
+        throw new AppError(400, 'Loyalty redemption must use complete 100-point blocks');
+      }
+      if (requestedRedemption > Number(lockedCustomer.loyalty_points)) {
+        throw new AppError(400, 'Customer does not have enough loyalty points');
+      }
+      redemptionValue = Math.min(total, requestedRedemption);
+      redemptionValue = Math.min(redemptionValue, Math.floor(redemptionValue / 100) * 100);
+      if (requestedRedemption > redemptionValue) {
+        throw new AppError(400, 'Loyalty points cannot exceed the sale total');
+      }
+    } else if ((data.loyalty_points_redeemed ?? 0) > 0) {
+      throw new AppError(400, 'Select a customer to redeem loyalty points');
     }
-    if (data.payment_method !== 'cash' && data.amount_paid !== total) {
+    if (redemptionValue > 0) {
+      total = Math.round((total - redemptionValue) * 100) / 100;
+    }
+    const loyaltyPointsEarned = customer ? Math.floor(total / 100) : 0;
+
+    if (data.payment_method === 'store_credit') {
+      if (!customer) throw new AppError(400, 'Select a customer for a store-credit sale');
+      if (data.amount_paid !== 0) throw new AppError(400, 'Store-credit sales must use a zero cash payment');
+      const creditLimit = Number(customer.credit_limit);
+      const newBalance = Number(customer.account_balance) + total;
+      if (newBalance > creditLimit) {
+        throw new AppError(400, `Credit limit exceeded. Available credit: ${Math.max(0, creditLimit - Number(customer.account_balance)).toFixed(2)}`);
+      }
+    }
+    if (data.amount_paid < total) {
+      if (data.payment_method !== 'store_credit') {
+        throw new AppError(400, 'Payment amount is less than the sale total');
+      }
+    }
+    if (!['cash', 'store_credit'].includes(data.payment_method) && data.amount_paid !== total) {
       throw new AppError(400, 'Card and bank transfer payments must match the sale total');
     }
 
     const sale = await client.query(
-      `INSERT INTO sales (branch_id, cashier_id, total_amount)
-       VALUES ($1, $2, $3) RETURNING sale_id, total_amount, created_at`,
-      [data.branch_id, data.cashier_id, total],
+      `INSERT INTO sales
+         (branch_id, cashier_id, customer_id, total_amount, loyalty_points_redeemed, loyalty_points_earned)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING sale_id, total_amount, created_at`,
+      [
+        data.branch_id,
+        data.cashier_id,
+        data.customer_id ?? null,
+        total,
+        data.loyalty_points_redeemed ?? 0,
+        loyaltyPointsEarned,
+      ],
     );
 
     for (const item of lineItems) {
@@ -84,10 +141,50 @@ export async function createSale(data: AuthorizedSaleInput) {
         sale.rows[0].sale_id,
         data.amount_paid,
         data.payment_method,
-        Math.round((data.amount_paid - total) * 100) / 100,
+        data.payment_method === 'store_credit'
+          ? 0
+          : Math.round((data.amount_paid - total) * 100) / 100,
         data.payment_reference ?? null,
       ],
     );
+    if (customer) {
+      if (data.payment_method === 'store_credit') {
+        await client.query(
+          'UPDATE customers SET account_balance = account_balance + $1, updated_at = NOW() WHERE customer_id = $2',
+          [total, data.customer_id],
+        );
+        await client.query(
+          `INSERT INTO customer_transactions
+             (customer_id, branch_id, sale_id, transaction_type, amount_delta, points_delta, note, created_by)
+           VALUES ($1, $2, $3, 'sale', $4, 0, 'Store-credit purchase', $5)`,
+          [data.customer_id, data.branch_id, sale.rows[0].sale_id, total, data.cashier_id],
+        );
+      }
+      if ((data.loyalty_points_redeemed ?? 0) > 0) {
+        await client.query(
+          'UPDATE customers SET loyalty_points = loyalty_points - $1 WHERE customer_id = $2',
+          [data.loyalty_points_redeemed, data.customer_id],
+        );
+        await client.query(
+          `INSERT INTO customer_transactions
+             (customer_id, branch_id, sale_id, transaction_type, amount_delta, points_delta, note, created_by)
+           VALUES ($1, $2, $3, 'loyalty_redeem', 0, $4, 'Redeemed loyalty points', $5)`,
+          [data.customer_id, data.branch_id, sale.rows[0].sale_id, -(data.loyalty_points_redeemed ?? 0), data.cashier_id],
+        );
+      }
+      if (loyaltyPointsEarned > 0) {
+        await client.query(
+          'UPDATE customers SET loyalty_points = loyalty_points + $1 WHERE customer_id = $2',
+          [loyaltyPointsEarned, data.customer_id],
+        );
+        await client.query(
+          `INSERT INTO customer_transactions
+             (customer_id, branch_id, sale_id, transaction_type, amount_delta, points_delta, note, created_by)
+           VALUES ($1, $2, $3, 'loyalty_earn', 0, $4, 'Points earned from purchase', $5)`,
+          [data.customer_id, data.branch_id, sale.rows[0].sale_id, loyaltyPointsEarned, data.cashier_id],
+        );
+      }
+    }
     await client.query('COMMIT');
 
     return {

@@ -52,7 +52,7 @@ export async function createReturn(data: AuthorizedReturnInput) {
   try {
     await client.query('BEGIN');
     const saleResult = await client.query(
-      `SELECT s.sale_id, s.branch_id, s.status, p.payment_method
+      `SELECT s.sale_id, s.branch_id, s.status, s.customer_id, p.payment_method
        FROM sales s
        JOIN payments p ON p.sale_id = s.sale_id
        WHERE s.sale_id = $1 AND s.branch_id = $2
@@ -129,6 +129,27 @@ export async function createReturn(data: AuthorizedReturnInput) {
            (branch_id, product_id, quantity_delta, reason, note)
          VALUES ($1, $2, $3, 'adjustment', $4)`,
         [data.branch_id, item.product_id, item.quantity, `Return ${returnResult.rows[0].return_id}`],
+      );
+    }
+
+    if (saleResult.rows[0].customer_id && saleResult.rows[0].payment_method === 'store_credit') {
+      await client.query(
+        `UPDATE customers
+         SET account_balance = GREATEST(account_balance - $1, 0), updated_at = NOW()
+         WHERE customer_id = $2 AND branch_id = $3`,
+        [refundAmount, saleResult.rows[0].customer_id, data.branch_id],
+      );
+      await client.query(
+        `INSERT INTO customer_transactions
+           (customer_id, branch_id, sale_id, transaction_type, amount_delta, points_delta, note)
+         VALUES ($1, $2, $3, 'adjustment', $4, 0, $5)`,
+        [
+          saleResult.rows[0].customer_id,
+          data.branch_id,
+          data.sale_id,
+          -refundAmount,
+          `Store-credit refund ${returnResult.rows[0].return_id}`,
+        ],
       );
     }
 

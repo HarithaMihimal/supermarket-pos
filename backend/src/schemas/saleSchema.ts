@@ -7,9 +7,11 @@ const saleItemSchema = z.object({
 
 export const saleSchema = z.object({
   items: z.array(saleItemSchema).min(1).max(100),
-  payment_method: z.enum(['cash', 'card', 'bank_transfer']),
-  amount_paid: z.number().positive().finite(),
+  payment_method: z.enum(['cash', 'card', 'bank_transfer', 'store_credit']),
+  amount_paid: z.number().min(0).finite(),
   payment_reference: z.string().trim().max(150).optional(),
+  customer_id: z.coerce.number().int().positive().optional(),
+  loyalty_points_redeemed: z.number().int().min(0).max(1000000).optional(),
 }).strict();
 
 export type SaleInput = z.infer<typeof saleSchema>;
