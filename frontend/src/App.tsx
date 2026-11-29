@@ -52,7 +52,7 @@ type InventoryItem = {
   reorder_level: string;
   low_stock: boolean;
 };
-type PaymentMethod = 'cash' | 'card' | 'bank_transfer';
+type PaymentMethod = 'cash' | 'card' | 'bank_transfer' | 'store_credit';
 type User = { userId: number; branchId: number; branchName: string; fullName: string; email: string; role: 'admin' | 'manager' | 'cashier' };
 type ManagementReports = {
   from: string;
@@ -105,7 +105,7 @@ type ReturnResult = {
   created_at: string;
   items: { sale_item_id: number; quantity: number; refund: number }[];
 };
-type View = 'dashboard' | 'checkout' | 'inventory' | 'sales' | 'returns' | 'purchases' | 'reports' | 'branches' | 'transfers';
+type View = 'dashboard' | 'checkout' | 'inventory' | 'sales' | 'returns' | 'purchases' | 'reports' | 'branches' | 'transfers' | 'customers';
 type Branch = { branch_id: number; name: string; address: string | null };
 type BranchUser = { user_id: number; full_name: string; email: string; role: 'manager' | 'cashier'; created_at: string };
 type StockTransfer = {
@@ -116,6 +116,25 @@ type StockTransfer = {
   created_at: string;
   transferred_by: string;
   items: { product_id: number; product_name: string; quantity: string }[];
+};
+type Customer = {
+  customer_id: number;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  loyalty_points: number;
+  credit_limit: string;
+  account_balance: string;
+  active: boolean;
+};
+type CustomerTransaction = {
+  transaction_id: number;
+  transaction_type: 'sale' | 'payment' | 'loyalty_earn' | 'loyalty_redeem' | 'adjustment';
+  amount_delta: string;
+  points_delta: number;
+  note: string | null;
+  created_at: string;
+  created_by_name: string | null;
 };
 type Supplier = { supplier_id: number; name: string; contact_name: string | null; email: string | null; phone: string | null };
 type PurchaseOrder = {
@@ -275,6 +294,15 @@ function App() {
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvPortalOpen, setCsvPortalOpen] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [loyaltyRedemption, setLoyaltyRedemption] = useState('0');
+  const [customerLoading, setCustomerLoading] = useState(false);
+  const [customerForm, setCustomerForm] = useState({ full_name: '', phone: '', email: '', credit_limit: '0' });
+  const [customerPaymentAmount, setCustomerPaymentAmount] = useState('');
+  const [customerTransactions, setCustomerTransactions] = useState<CustomerTransaction[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [selectedPurchaseOrder, setSelectedPurchaseOrder] = useState<PurchaseOrderDetail | null>(null);
@@ -741,6 +769,71 @@ function App() {
     }
   }
 
+  async function refreshCustomers() {
+    setCustomerLoading(true);
+    try {
+      const response = await api.get<{ data: Customer[] }>('/customers', {
+        params: { search: customerSearch || undefined },
+      });
+      setCustomers(response.data.data.map(customer => ({
+        ...customer,
+        customer_id: Number(customer.customer_id),
+        loyalty_points: Number(customer.loyalty_points),
+      })));
+    } catch {
+      setNotice({ type: 'error', text: 'Could not load customers.' });
+    } finally {
+      setCustomerLoading(false);
+    }
+  }
+
+  async function saveCustomer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      const response = await api.post<{ data: Customer }>('/customers', {
+        full_name: customerForm.full_name.trim(),
+        phone: customerForm.phone.trim() || undefined,
+        email: customerForm.email.trim() || undefined,
+        credit_limit: Number(customerForm.credit_limit || 0),
+      });
+      setCustomerForm({ full_name: '', phone: '', email: '', credit_limit: '0' });
+      setNotice({ type: 'success', text: 'Customer account created.' });
+      await refreshCustomers();
+      setSelectedCustomerId(String(response.data.data.customer_id));
+    } catch (error) {
+      const responseData = (error as { response?: { data?: { message?: string } } }).response?.data;
+      setNotice({ type: 'error', text: responseData?.message ?? 'Could not create customer.' });
+    }
+  }
+
+  async function openCustomer(customerId: number) {
+    try {
+      const response = await api.get<{ data: { customer: Customer; transactions: CustomerTransaction[] } }>(`/customers/${customerId}/transactions`);
+      setSelectedCustomer(response.data.data.customer);
+      setCustomerTransactions(response.data.data.transactions);
+    } catch {
+      setNotice({ type: 'error', text: 'Could not load customer account.' });
+    }
+  }
+
+  async function payCustomerBalance() {
+    if (!selectedCustomer) return;
+    const amount = parseAmount(customerPaymentAmount);
+    if (amount === null || amount <= 0) {
+      setNotice({ type: 'error', text: 'Enter a valid account payment amount.' });
+      return;
+    }
+    try {
+      await api.post(`/customers/${selectedCustomer.customer_id}/payments`, { amount });
+      setCustomerPaymentAmount('');
+      setNotice({ type: 'success', text: 'Customer account payment recorded.' });
+      await Promise.all([openCustomer(selectedCustomer.customer_id), refreshCustomers()]);
+    } catch (error) {
+      const responseData = (error as { response?: { data?: { message?: string } } }).response?.data;
+      setNotice({ type: 'error', text: responseData?.message ?? 'Could not record payment.' });
+    }
+  }
+
   async function refreshSales() {
     setSalesLoading(true);
     try {
@@ -856,6 +949,7 @@ function App() {
     refreshCatalog()
       .catch(() => setNotice({ type: 'error', text: 'Could not connect to the POS server.' }))
       .finally(() => setLoading(false));
+    void refreshCustomers();
   }, [user]);
 
   useEffect(() => {
@@ -876,6 +970,10 @@ function App() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (view === 'purchases') void refreshPurchases();
   }, [view]);
+
+  useEffect(() => {
+    if (view === 'customers') void refreshCustomers();
+  }, [view, customerSearch]);
 
   const filteredProducts = useMemo(() => {
     const term = search.toLowerCase().trim();
@@ -986,11 +1084,20 @@ function App() {
       setNotice({ type: 'error', text: 'Enter a valid payment amount.' });
       return;
     }
-    if (parsedAmountPaid < total || (paymentMethod !== 'cash' && parsedAmountPaid !== total)) {
+    if (paymentMethod === 'store_credit' && !selectedCustomerId) {
+      setNotice({ type: 'error', text: 'Select a customer for a store-credit sale.' });
+      return;
+    }
+    if (paymentMethod === 'store_credit' && parsedAmountPaid !== 0) {
+      setNotice({ type: 'error', text: 'Store-credit sales do not accept an upfront cash amount.' });
+      return;
+    }
+    if (paymentMethod !== 'store_credit'
+      && (parsedAmountPaid < total || (paymentMethod !== 'cash' && parsedAmountPaid !== total))) {
       setNotice({ type: 'error', text: 'Cash received must cover the sale total.' });
       return;
     }
-    if (paymentMethod !== 'cash' && !paymentReference.trim()) {
+    if (paymentMethod !== 'cash' && paymentMethod !== 'store_credit' && !paymentReference.trim()) {
       setNotice({ type: 'error', text: 'Enter a payment reference for this payment.' });
       return;
     }
@@ -1002,6 +1109,8 @@ function App() {
         payment_method: paymentMethod,
         amount_paid: parsedAmountPaid,
         payment_reference: paymentReference.trim() || undefined,
+        customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
+        loyalty_points_redeemed: selectedCustomerId ? Number(loyaltyRedemption || 0) : undefined,
       });
       const completedItems = [...cart];
       setNotice({
@@ -1016,6 +1125,8 @@ function App() {
       setCart([]);
       setAmountPaid('');
       setPaymentReference('');
+      setSelectedCustomerId('');
+      setLoyaltyRedemption('0');
       await refreshCatalog();
       if (view === 'inventory') await refreshInventory();
     } catch (error) {
@@ -1088,6 +1199,7 @@ function App() {
             <button className={`nav-item ${view === 'inventory' ? 'active' : ''}`} onClick={() => setView('inventory')}><Package size={18} /> Inventory</button>
             <button className={`nav-item ${view === 'sales' ? 'active' : ''}`} onClick={() => setView('sales')}><Receipt size={18} /> Sales history</button>
             <button className={`nav-item ${view === 'returns' ? 'active' : ''}`} onClick={() => setView('returns')}><RotateCcw size={18} /> Returns</button>
+            <button className={`nav-item ${view === 'customers' ? 'active' : ''}`} onClick={() => setView('customers')}><UserRound size={18} /> Customers</button>
             {canManageProducts() && <button className={`nav-item ${view === 'purchases' ? 'active' : ''}`} onClick={() => setView('purchases')}><Truck size={18} /> Purchasing</button>}
             {canManageProducts() && <button className={`nav-item ${view === 'transfers' ? 'active' : ''}`} onClick={() => void showTransfers()}><ArrowLeftRight size={18} /> Stock transfers</button>}
             {user.role === 'admin' && <button className={`nav-item ${view === 'branches' ? 'active' : ''}`} onClick={() => void showBranches()}><Building2 size={18} /> Branches & users</button>}
@@ -1096,10 +1208,41 @@ function App() {
         </aside>
 
         <main className="workspace">
-          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(clockNow)}</div></div>
+          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' || view === 'customers' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'customers' ? 'Customers & credit accounts' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(clockNow)}</div></div>
           {notice && <div className={`notice ${notice.type}`}><span>{notice.type === 'success' ? <CheckCircle2 size={18} /> : '!'}</span>{notice.text}</div>}
 
-          {view === 'branches' ? <div className="dashboard-content">
+          {view === 'customers' ? <div className="dashboard-content">
+            <section className="panel dashboard-panel">
+              <div className="panel-heading"><div><h2>Customer accounts</h2><p>Manage loyalty points, credit limits and balances</p></div><button className="icon-button" onClick={() => void refreshCustomers()} aria-label="Refresh customers"><RefreshCw size={16} /></button></div>
+              <form className="catalog-controls" onSubmit={event => void saveCustomer(event)}>
+                <input value={customerForm.full_name} onChange={event => setCustomerForm({ ...customerForm, full_name: event.target.value })} placeholder="Customer name" minLength={2} maxLength={150} required />
+                <input value={customerForm.phone} onChange={event => setCustomerForm({ ...customerForm, phone: event.target.value })} placeholder="Phone" />
+                <input type="email" value={customerForm.email} onChange={event => setCustomerForm({ ...customerForm, email: event.target.value })} placeholder="Email" />
+                <input type="number" min="0" step="0.01" value={customerForm.credit_limit} onChange={event => setCustomerForm({ ...customerForm, credit_limit: event.target.value })} placeholder="Credit limit" />
+                <button className="small-button">Create account</button>
+              </form>
+              <div className="catalog-controls"><input value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search customers" /></div>
+              {customerLoading ? <div className="dashboard-empty">Loading customers...</div> : <div className="inventory-list">
+                {customers.map(customer => <button type="button" className="inventory-row customer-row" key={customer.customer_id} onClick={() => void openCustomer(customer.customer_id)}>
+                  <div><strong>{customer.full_name}</strong><span>{customer.phone || customer.email || 'No contact details'}</span></div>
+                  <div><strong>{customer.loyalty_points} pts</strong><span>Balance {money(Number(customer.account_balance))}</span></div>
+                  <div><strong>Limit {money(Number(customer.credit_limit))}</strong><span>Available {money(Math.max(0, Number(customer.credit_limit) - Number(customer.account_balance)))}</span></div>
+                </button>)}
+              </div>}
+            </section>
+            {selectedCustomer && <section className="panel dashboard-panel">
+              <div className="panel-heading"><div><h2>{selectedCustomer.full_name}</h2><p>Account transactions and payments</p></div></div>
+              <div className="catalog-controls">
+                <input type="text" inputMode="decimal" value={customerPaymentAmount} onChange={event => setCustomerPaymentAmount(event.target.value)} placeholder="Payment amount" />
+                <button className="small-button" type="button" onClick={() => void payCustomerBalance()} disabled={Number(customerPaymentAmount) <= 0}>Record payment</button>
+              </div>
+              <div className="inventory-list">{customerTransactions.map(transaction => <div className="inventory-row" key={transaction.transaction_id}>
+                <div><strong>{transaction.transaction_type.replace('_', ' ')}</strong><span>{formatDateTime(transaction.created_at)}{transaction.note ? ` · ${transaction.note}` : ''}</span></div>
+                <strong>{money(Number(transaction.amount_delta))}</strong>
+                <strong>{transaction.points_delta > 0 ? '+' : ''}{transaction.points_delta} pts</strong>
+              </div>)}</div>
+            </section>}
+          </div> : view === 'branches' ? <div className="dashboard-content">
             <section className="panel dashboard-panel">
               <div className="panel-heading"><div><h2>Branches</h2><p>Create locations to track separate inventory and staff</p></div><button className="icon-button" onClick={() => void refreshBranches()} aria-label="Refresh branches"><RefreshCw size={16} /></button></div>
               <form className="catalog-controls" onSubmit={event => void saveBranch(event)}>
@@ -1241,7 +1384,7 @@ function App() {
             <div className="panel-heading"><div><h2>Completed transactions</h2><p>Review cash payments and daily sales activity</p></div><button className="icon-button" onClick={() => void refreshSales()} aria-label="Refresh sales history"><RefreshCw size={16} /></button></div>
             <div className="catalog-controls">
               <div className="search-box"><Search size={18} /><input value={salesSearch} onChange={event => setSalesSearch(event.target.value)} placeholder="Search sale number or cashier..." /></div>
-              <select value={salesPaymentMethod} onChange={event => setSalesPaymentMethod(event.target.value as typeof salesPaymentMethod)}><option value="all">All payments</option><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Transfer</option></select>
+              <select value={salesPaymentMethod} onChange={event => setSalesPaymentMethod(event.target.value as typeof salesPaymentMethod)}><option value="all">All payments</option><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Transfer</option><option value="store_credit">Store credit</option></select>
             </div>
             <div className="sales-list">
               {salesLoading && <div className="empty-state">Loading sales history...</div>}
@@ -1259,7 +1402,7 @@ function App() {
                   {expanded && <div className="sale-details">
                     {saleDetailLoading === sale.sale_id && <div className="detail-loading">Loading transaction details...</div>}
                     {detail && <><div className="detail-header"><div><strong>Transaction details</strong><span>Payment completed {formatDateTime(detail.paid_at)}</span></div><button className="small-button" onClick={() => printReceipt(detail.sale_id, detail.items, Number(detail.amount_paid), detail.payment_method, Number(detail.total_amount), detail.payment_reference, detail.cashier, detail.created_at)}>Print receipt</button></div>
-                      <div className="detail-grid"><div><span>Cashier</span><strong>{detail.cashier}</strong><small>{detail.cashier_email}</small></div><div><span>Payment method</span><strong>{detail.payment_method === 'bank_transfer' ? 'Bank transfer' : detail.payment_method[0].toUpperCase() + detail.payment_method.slice(1)}</strong><small>{detail.payment_reference ? `Reference: ${detail.payment_reference}` : 'No reference recorded'}</small></div><div><span>Payment breakdown</span><strong>Paid {money(Number(detail.amount_paid))}</strong><small>Change {money(Number(detail.change_amount))}</small></div></div>
+                      <div className="detail-grid"><div><span>Cashier</span><strong>{detail.cashier}</strong><small>{detail.cashier_email}</small></div><div><span>Payment method</span><strong>{detail.payment_method === 'bank_transfer' ? 'Bank transfer' : detail.payment_method === 'store_credit' ? 'Store credit' : detail.payment_method[0].toUpperCase() + detail.payment_method.slice(1)}</strong><small>{detail.payment_reference ? `Reference: ${detail.payment_reference}` : 'No reference recorded'}</small></div><div><span>Payment breakdown</span><strong>Paid {money(Number(detail.amount_paid))}</strong><small>Change {money(Number(detail.change_amount))}</small></div></div>
                       <div className="detail-items"><div className="detail-item-row detail-item-head"><span>Item</span><span>Qty</span><span>Unit price</span><span>Subtotal</span></div>{detail.items.map(item => <div className="detail-item-row" key={item.sale_item_id}><div><strong>{item.name}</strong><small>Barcode: {item.barcode}</small></div><span>{item.quantity}</span><span>{money(Number(item.unit_price))}</span><strong>{money(Number(item.subtotal))}</strong></div>)}</div>
                       <div className="detail-total"><span>Sale total</span><strong>{money(Number(detail.total_amount))}</strong></div>
                     </>}
@@ -1300,8 +1443,24 @@ function App() {
           </div>
           <div className="checkout-bottom">
             <div className="totals"><div><span>Subtotal</span><strong>{money(total)}</strong></div><div><span>Tax</span><strong>{money(0)}</strong></div><div className="grand-total"><span>Total</span><strong>{money(total)}</strong></div></div>
-            <div className="payment-section"><p className="section-label">Payment method</p><div className="payment-options">{(['cash', 'card', 'bank_transfer'] as PaymentMethod[]).map(method => <button className={paymentMethod === method ? 'selected' : ''} key={method} onClick={() => { setPaymentMethod(method); setPaymentReference(''); }}>{method === 'cash' ? <Banknote size={17} /> : method === 'card' ? <CreditCard size={17} /> : <WalletCards size={17} />}<span>{method === 'bank_transfer' ? 'Transfer' : method[0].toUpperCase() + method.slice(1)}</span></button>)}</div><label className="amount-label">{paymentMethod === 'cash' ? 'Amount received' : 'Amount paid'}<input type="text" inputMode="decimal" value={amountPaid} onChange={event => setAmountPaid(event.target.value)} placeholder="0.00" /></label>{paymentMethod !== 'cash' && <label className="amount-label">Payment reference<input value={paymentReference} onChange={event => setPaymentReference(event.target.value)} placeholder="Receipt or transfer reference" /></label>}{(parseAmount(amountPaid) ?? 0) >= total && total > 0 && <div className="change-row"><span>Change</span><strong>{money(change)}</strong></div>}</div>
-            <button className="complete-button" onClick={completeSale} disabled={checkingOut || !cart.length || (parseAmount(amountPaid) ?? 0) < total}>{checkingOut ? 'Processing...' : `Complete sale · ${money(total)}`}</button>
+            <div className="payment-section">
+              <p className="section-label">Customer & loyalty</p>
+              <label className="amount-label">Customer
+                <select value={selectedCustomerId} onChange={event => { setSelectedCustomerId(event.target.value); setLoyaltyRedemption('0'); }}>
+                  <option value="">Walk-in customer</option>
+                  {customers.map(customer => <option key={customer.customer_id} value={customer.customer_id}>{customer.full_name} · {customer.loyalty_points} pts</option>)}
+                </select>
+              </label>
+              {selectedCustomerId && <label className="amount-label">Redeem points (100 pts = LKR 100)
+                <input type="number" min="0" step="100" value={loyaltyRedemption} onChange={event => setLoyaltyRedemption(event.target.value)} />
+              </label>}
+              <p className="section-label">Payment method</p>
+              <div className="payment-options">{(['cash', 'card', 'bank_transfer', 'store_credit'] as PaymentMethod[]).map(method => <button className={paymentMethod === method ? 'selected' : ''} key={method} onClick={() => { setPaymentMethod(method); setPaymentReference(''); if (method === 'store_credit') setAmountPaid('0'); }}>{method === 'cash' ? <Banknote size={17} /> : method === 'card' ? <CreditCard size={17} /> : <WalletCards size={17} />}<span>{method === 'bank_transfer' ? 'Transfer' : method === 'store_credit' ? 'Credit' : method[0].toUpperCase() + method.slice(1)}</span></button>)}</div>
+              {paymentMethod !== 'store_credit' && <label className="amount-label">{paymentMethod === 'cash' ? 'Amount received' : 'Amount paid'}<input type="text" inputMode="decimal" value={amountPaid} onChange={event => setAmountPaid(event.target.value)} placeholder="0.00" /></label>}
+              {paymentMethod !== 'cash' && paymentMethod !== 'store_credit' && <label className="amount-label">Payment reference<input value={paymentReference} onChange={event => setPaymentReference(event.target.value)} placeholder="Receipt or transfer reference" /></label>}
+              {(parseAmount(amountPaid) ?? 0) >= total && total > 0 && paymentMethod !== 'store_credit' && <div className="change-row"><span>Change</span><strong>{money(change)}</strong></div>}
+            </div>
+            <button className="complete-button" onClick={completeSale} disabled={checkingOut || !cart.length || (paymentMethod !== 'store_credit' && (parseAmount(amountPaid) ?? 0) < total)}>{checkingOut ? 'Processing...' : `Complete sale · ${money(total)}`}</button>
             <div className="cashier-note"><UserRound size={14} /> Sale will be recorded under {user.fullName}</div>
           </div>
         </aside>}

@@ -19,6 +19,7 @@ import returnRoutes from './routes/returnRoutes';
 import purchaseRoutes from './routes/purchaseRoutes';
 import reportRoutes from './routes/reportRoutes';
 import branchRoutes from './routes/branchRoutes';
+import customerRoutes from './routes/customerRoutes';
 
 dotenv.config();
 
@@ -69,6 +70,7 @@ app.use('/api/returns', returnRoutes);
 app.use('/api/purchases', purchaseRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/branches', branchRoutes);
+app.use('/api/customers', customerRoutes);
 
 app.use(errorHandler);
 
