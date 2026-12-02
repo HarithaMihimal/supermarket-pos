@@ -49,7 +49,7 @@ export async function getManagementReports(branchId: number, query: ReportQuery,
       ${periodsCte},
       sales_profit AS (
         SELECT date_trunc($4, s.created_at AT TIME ZONE $5)::date AS period,
-               SUM(si.subtotal - (si.quantity * p.cost_price)) AS gross_profit
+               SUM(si.subtotal - si.line_discount_amount - (si.quantity * p.cost_price)) AS gross_profit
         FROM sales s
         JOIN sale_items si ON si.sale_id = s.sale_id
         JOIN products p ON p.product_id = si.product_id
@@ -89,7 +89,7 @@ export async function getManagementReports(branchId: number, query: ReportQuery,
       ),
       profit_by_cashier AS (
         SELECT s.cashier_id,
-               SUM(si.subtotal - (si.quantity * p.cost_price)) AS gross_profit_estimate
+               SUM(si.subtotal - si.line_discount_amount - (si.quantity * p.cost_price)) AS gross_profit_estimate
         FROM sales s
         JOIN sale_items si ON si.sale_id = s.sale_id
         JOIN products p ON p.product_id = si.product_id

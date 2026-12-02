@@ -7,8 +7,9 @@ export async function getReturnableSale(saleId: number, branchId: number) {
     SELECT s.sale_id, s.branch_id, s.total_amount, s.status, s.created_at,
            u.full_name AS cashier, p.payment_method,
            si.sale_item_id, si.product_id, pr.name, pr.barcode,
-           si.quantity AS sold_quantity, si.unit_price, si.subtotal,
-           COALESCE(SUM(ri.quantity), 0) AS returned_quantity
+           si.quantity AS sold_quantity, si.unit_price, si.subtotal, si.line_discount_amount,
+           COALESCE(SUM(ri.quantity), 0) AS returned_quantity,
+           COALESCE(SUM(ri.refund_amount), 0) AS returned_refund_amount
     FROM sales s
     JOIN users u ON u.user_id = s.cashier_id
     JOIN payments p ON p.sale_id = s.sale_id
@@ -17,7 +18,8 @@ export async function getReturnableSale(saleId: number, branchId: number) {
     LEFT JOIN return_items ri ON ri.sale_item_id = si.sale_item_id
     WHERE s.sale_id = $1 AND s.branch_id = $2
     GROUP BY s.sale_id, u.full_name, p.payment_method, si.sale_item_id,
-             si.product_id, pr.name, pr.barcode, si.quantity, si.unit_price, si.subtotal
+             si.product_id, pr.name, pr.barcode, si.quantity, si.unit_price, si.subtotal,
+             si.line_discount_amount
     ORDER BY si.sale_item_id
   `, [saleId, branchId]);
 
@@ -40,8 +42,10 @@ export async function getReturnableSale(saleId: number, branchId: number) {
       sold_quantity: item.sold_quantity,
       returned_quantity: item.returned_quantity,
       returnable_quantity: Math.max(0, Number(item.sold_quantity) - Number(item.returned_quantity)),
-      unit_price: item.unit_price,
-      subtotal: item.subtotal,
+      unit_price: (
+        Number(item.subtotal) - Number(item.line_discount_amount)
+      ) / Number(item.sold_quantity),
+      subtotal: Number(item.subtotal) - Number(item.line_discount_amount),
     })),
   };
 }
@@ -66,11 +70,13 @@ export async function createReturn(data: AuthorizedReturnInput) {
     const itemIds = data.items.map(item => item.sale_item_id);
     const itemResult = await client.query(`
       SELECT si.sale_item_id, si.product_id, si.quantity AS sold_quantity,
-             si.unit_price, si.subtotal,
-             COALESCE(returned.returned_quantity, 0) AS returned_quantity
+             si.unit_price, si.subtotal, si.line_discount_amount,
+             COALESCE(returned.returned_quantity, 0) AS returned_quantity,
+             COALESCE(returned.refunded_amount, 0) AS refunded_amount
       FROM sale_items si
       LEFT JOIN (
-        SELECT sale_item_id, SUM(quantity) AS returned_quantity
+        SELECT sale_item_id, SUM(quantity) AS returned_quantity,
+               SUM(refund_amount) AS refunded_amount
         FROM return_items
         GROUP BY sale_item_id
       ) returned ON returned.sale_item_id = si.sale_item_id
@@ -93,7 +99,14 @@ export async function createReturn(data: AuthorizedReturnInput) {
       if (item.quantity > returnable) {
         throw new AppError(400, `Return quantity exceeds the available quantity for item ${item.sale_item_id}`);
       }
-      const refund = Math.round(Number(saleItem.unit_price) * item.quantity * 100) / 100;
+      const netLineSubtotal = Number(saleItem.subtotal) - Number(saleItem.line_discount_amount);
+      const remainingRefund = Math.max(0, netLineSubtotal - Number(saleItem.refunded_amount));
+      const refund = item.quantity === returnable
+        ? remainingRefund
+        : Math.min(
+          remainingRefund,
+          Math.round((netLineSubtotal * item.quantity / Number(saleItem.sold_quantity)) * 100) / 100,
+        );
       refundAmount += refund;
       return { ...item, product_id: Number(saleItem.product_id), refund };
     });
