@@ -2,6 +2,7 @@ import { pool } from '../config/database';
 import { AuthorizedSaleInput } from '../schemas/saleSchema';
 import { SalesHistoryQuery } from '../schemas/salesHistorySchema';
 import { AppError } from '../utils/AppError';
+import { calculateDiscount } from './promotionRepository';
 
 type SaleCustomer = {
   loyalty_points: number | string;
@@ -51,6 +52,44 @@ export async function createSale(data: AuthorizedSaleInput) {
     });
 
     total = Math.round(total * 100) / 100;
+    const itemSubtotal = total;
+    let promotion: {
+      promotion_id: number | string;
+      name: string;
+      coupon_code: string | null;
+      discount_type: 'percentage' | 'fixed';
+      discount_value: number | string;
+      minimum_subtotal: number | string;
+      maximum_discount: number | string | null;
+      usage_limit: number | null;
+      usage_count: number;
+    } | null = null;
+    if (data.coupon_code || total > 0) {
+      const promotionResult = await client.query(
+        `SELECT promotion_id, name, coupon_code, discount_type, discount_value,
+                minimum_subtotal, maximum_discount, usage_limit, usage_count
+         FROM promotions
+         WHERE branch_id = $1 AND active = TRUE
+           AND starts_at <= NOW() AND ends_at > NOW()
+           AND (usage_limit IS NULL OR usage_count < usage_limit)
+           AND minimum_subtotal <= $2
+           AND (($3::text IS NULL AND coupon_code IS NULL)
+             OR upper(coupon_code) = upper($3))
+         ORDER BY coupon_code NULLS LAST, promotion_id
+         FOR UPDATE`,
+        [data.branch_id, total, data.coupon_code ?? null],
+      );
+      if (data.coupon_code && !promotionResult.rowCount) {
+        throw new AppError(400, 'Coupon is invalid, expired, or not applicable');
+      }
+      for (const candidate of promotionResult.rows) {
+        if (!promotion || calculateDiscount(candidate, total) > calculateDiscount(promotion, total)) {
+          promotion = candidate;
+        }
+      }
+    }
+    const promotionDiscount = promotion ? calculateDiscount(promotion, total) : 0;
+    total = Math.round((total - promotionDiscount) * 100) / 100;
     let customer: SaleCustomer | null = null;
     let redemptionValue = 0;
     if (data.customer_id) {
@@ -80,6 +119,7 @@ export async function createSale(data: AuthorizedSaleInput) {
     if (redemptionValue > 0) {
       total = Math.round((total - redemptionValue) * 100) / 100;
     }
+    const totalDiscountAmount = Math.round((promotionDiscount + redemptionValue) * 100) / 100;
     const loyaltyPointsEarned = customer ? Math.floor(total / 100) : 0;
 
     if (data.payment_method === 'store_credit') {
@@ -102,24 +142,46 @@ export async function createSale(data: AuthorizedSaleInput) {
 
     const sale = await client.query(
       `INSERT INTO sales
-         (branch_id, cashier_id, customer_id, total_amount, loyalty_points_redeemed, loyalty_points_earned)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (branch_id, cashier_id, customer_id, promotion_id, discount_amount, loyalty_discount_amount, total_amount,
+          loyalty_points_redeemed, loyalty_points_earned)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING sale_id, total_amount, created_at`,
       [
         data.branch_id,
         data.cashier_id,
         data.customer_id ?? null,
+        promotion?.promotion_id ?? null,
+        promotionDiscount,
+        redemptionValue,
         total,
         data.loyalty_points_redeemed ?? 0,
         loyaltyPointsEarned,
       ],
     );
 
-    for (const item of lineItems) {
+    const lineDiscounts = lineItems.map(item => itemSubtotal > 0
+      ? Math.min(
+        item.subtotal,
+        Math.floor((totalDiscountAmount * item.subtotal / itemSubtotal) * 100 + 1e-8) / 100,
+      )
+      : 0);
+    let remainingDiscount = Math.round(
+      (totalDiscountAmount - lineDiscounts.reduce((sum, discount) => sum + discount, 0)) * 100,
+    ) / 100;
+    for (let index = 0; index < lineItems.length && remainingDiscount > 0; index += 1) {
+      const available = Math.round((lineItems[index].subtotal - lineDiscounts[index]) * 100) / 100;
+      const additionalDiscount = Math.min(available, remainingDiscount);
+      lineDiscounts[index] = Math.round((lineDiscounts[index] + additionalDiscount) * 100) / 100;
+      remainingDiscount = Math.round((remainingDiscount - additionalDiscount) * 100) / 100;
+    }
+
+    for (let index = 0; index < lineItems.length; index += 1) {
+      const item = lineItems[index];
       await client.query(
-        `INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, subtotal)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [sale.rows[0].sale_id, item.product_id, item.quantity, item.unitPrice, item.subtotal],
+        `INSERT INTO sale_items
+           (sale_id, product_id, quantity, unit_price, subtotal, line_discount_amount)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [sale.rows[0].sale_id, item.product_id, item.quantity, item.unitPrice, item.subtotal, lineDiscounts[index]],
       );
       await client.query(
         `UPDATE inventory SET quantity = quantity - $1
@@ -185,12 +247,23 @@ export async function createSale(data: AuthorizedSaleInput) {
         );
       }
     }
+    if (promotion) {
+      await client.query(
+        'UPDATE promotions SET usage_count = usage_count + 1 WHERE promotion_id = $1',
+        [promotion.promotion_id],
+      );
+    }
     await client.query('COMMIT');
 
     return {
       ...sale.rows[0],
+      promotion_name: promotion?.name ?? null,
+      discount_amount: promotionDiscount,
+      loyalty_discount_amount: redemptionValue,
       payment_method: data.payment_method,
-      change: Math.round((data.amount_paid - total) * 100) / 100,
+      change: data.payment_method === 'store_credit'
+        ? 0
+        : Math.round((data.amount_paid - total) * 100) / 100,
       items: lineItems,
     };
   } catch (error) {
@@ -224,16 +297,18 @@ export async function listSales(query: SalesHistoryQuery, timeZone: string) {
 
   values.push(query.limit);
   const result = await pool.query(`
-    SELECT s.sale_id, s.total_amount, s.status, s.created_at,
+    SELECT s.sale_id, s.total_amount, s.discount_amount, s.loyalty_discount_amount,
+           promo.name AS promotion_name, s.status, s.created_at,
            u.full_name AS cashier,
            p.amount AS amount_paid, p.change_amount, p.payment_method, p.payment_reference,
            COUNT(si.sale_item_id)::int AS item_count
     FROM sales s
     JOIN users u ON u.user_id = s.cashier_id
     JOIN payments p ON p.sale_id = s.sale_id
+    LEFT JOIN promotions promo ON promo.promotion_id = s.promotion_id
     LEFT JOIN sale_items si ON si.sale_id = s.sale_id
     WHERE ${filters.join(' AND ')}
-    GROUP BY s.sale_id, u.full_name, p.payment_id
+    GROUP BY s.sale_id, u.full_name, p.payment_id, promo.name
     ORDER BY s.created_at DESC
     LIMIT $${values.length}
   `, values);
@@ -243,13 +318,15 @@ export async function listSales(query: SalesHistoryQuery, timeZone: string) {
 
 export async function getSaleDetails(saleId: number, branchId: number) {
   const saleResult = await pool.query(`
-    SELECT s.sale_id, s.branch_id, s.total_amount, s.status, s.created_at,
+    SELECT s.sale_id, s.branch_id, s.total_amount, s.discount_amount, s.loyalty_discount_amount,
+           promo.name AS promotion_name, s.status, s.created_at,
            u.full_name AS cashier, u.email AS cashier_email,
            p.payment_id, p.amount AS amount_paid, p.change_amount,
            p.payment_method, p.payment_reference, p.created_at AS paid_at
     FROM sales s
     JOIN users u ON u.user_id = s.cashier_id
     JOIN payments p ON p.sale_id = s.sale_id
+    LEFT JOIN promotions promo ON promo.promotion_id = s.promotion_id
     WHERE s.sale_id = $1 AND s.branch_id = $2
   `, [saleId, branchId]);
 

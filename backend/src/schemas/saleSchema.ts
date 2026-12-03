@@ -12,6 +12,7 @@ export const saleSchema = z.object({
   payment_reference: z.string().trim().max(150).optional(),
   customer_id: z.coerce.number().int().positive().optional(),
   loyalty_points_redeemed: z.number().int().min(0).max(1000000).optional(),
+  coupon_code: z.string().trim().min(2).max(40).optional(),
 }).strict();
 
 export type SaleInput = z.infer<typeof saleSchema>;
