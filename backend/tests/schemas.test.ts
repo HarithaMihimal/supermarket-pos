@@ -6,6 +6,8 @@ import { productSchema } from '../src/schemas/productSchema';
 import { inventoryAdjustmentSchema, stockTransferSchema } from '../src/schemas/inventorySchema';
 import { reportQuerySchema } from '../src/schemas/reportSchema';
 import { salesHistoryQuerySchema } from '../src/schemas/salesHistorySchema';
+import { promotionSchema } from '../src/schemas/promotionSchema';
+import { calculateDiscount } from '../src/repositories/promotionRepository';
 import { getLocalDate, parseTimeZone } from '../src/utils/timeZone';
 
 test('login schema rejects malformed credentials', () => {
@@ -33,6 +35,49 @@ test('sale schema accepts supported payment methods and references', () => {
     payment_reference: 'AUTH-123',
   });
   assert.equal(result.success, true);
+});
+
+test('sale schema accepts an optional coupon code', () => {
+  const result = saleSchema.safeParse({
+    items: [{ product_id: 1, quantity: 2 }],
+    payment_method: 'cash',
+    amount_paid: 20,
+    coupon_code: 'SAVE10',
+  });
+  assert.equal(result.success, true);
+});
+
+test('promotion schema validates discount type and schedule', () => {
+  const valid = {
+    name: 'Weekend sale',
+    coupon_code: 'WEEKEND',
+    discount_type: 'percentage',
+    discount_value: 10,
+    minimum_subtotal: 100.29,
+    starts_at: '2026-12-01T00:00:00.000Z',
+    ends_at: '2026-12-31T23:59:59.000Z',
+  };
+  assert.equal(promotionSchema.safeParse(valid).success, true);
+  assert.equal(promotionSchema.safeParse({ ...valid, discount_value: 101 }).success, false);
+  assert.equal(promotionSchema.safeParse({ ...valid, discount_value: 10.001 }).success, false);
+  assert.equal(promotionSchema.safeParse({ ...valid, ends_at: valid.starts_at }).success, false);
+});
+
+test('promotion discount calculation applies percentage, cap, and subtotal limits', () => {
+  const promotion = {
+    promotion_id: 1,
+    name: 'Test deal',
+    coupon_code: null,
+    discount_type: 'percentage' as const,
+    discount_value: 10.5,
+    minimum_subtotal: 0,
+    maximum_discount: 20,
+    usage_limit: null,
+    usage_count: 0,
+  };
+  assert.equal(calculateDiscount(promotion, 100), 10.5);
+  assert.equal(calculateDiscount({ ...promotion, discount_type: 'fixed', discount_value: 25 }, 100), 20);
+  assert.equal(calculateDiscount({ ...promotion, discount_type: 'fixed', discount_value: 25 }, 10), 10);
 });
 
 test('product schema rejects prices with more than two decimals', () => {

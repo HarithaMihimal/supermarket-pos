@@ -21,6 +21,12 @@ Branch inventory, sales, reports, purchases, and shop settings are scoped to the
 
 Migration `015_multi_branch.sql` backfills branch inventory for existing catalog items and creates the stock transfer tables.
 
+## Promotions and coupons
+
+Managers and administrators can create branch-scoped automatic promotions or coupon-code discounts. Promotions support percentage or fixed discounts, start/end times, minimum subtotals, optional maximum discounts, and optional redemption limits. The checkout automatically applies the best eligible automatic offer or validates a coupon code; promotion usage is counted in the same transaction as the sale.
+
+Migration `017_promotions_coupons.sql` creates the promotion records and stores the selected promotion and discount on each sale.
+
 ## Time zones and date handling
 
 The application stores event timestamps as PostgreSQL `TIMESTAMPTZ` values, so each event represents one absolute instant. The browser sends its IANA time zone with API requests; timestamps, daily dashboard totals, and date-based report filters are then displayed or calculated in that zone. The live clock in the top bar shows the browser's local date, time, and time zone. Date-only values such as purchase order dates remain calendar dates and are not converted between zones.
