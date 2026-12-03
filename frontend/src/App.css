@@ -311,6 +311,20 @@ button {
   margin: 22px 0 20px;
 }
 
+.coupon-controls {
+  margin: 8px 0;
+}
+
+.coupon-controls input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
 .search-box {
   border: 1px solid var(--line);
   border-radius: 8px;

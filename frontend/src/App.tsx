@@ -19,6 +19,7 @@ import {
   Search,
   Settings,
   ShoppingCart,
+  Tag,
   Trash2,
   Truck,
   TrendingDown,
@@ -72,6 +73,9 @@ type ManagementReports = {
 type SaleRecord = {
   sale_id: number;
   total_amount: string;
+  discount_amount?: string;
+  loyalty_discount_amount?: string;
+  promotion_name?: string | null;
   status: string;
   created_at: string;
   cashier: string;
@@ -105,7 +109,29 @@ type ReturnResult = {
   created_at: string;
   items: { sale_item_id: number; quantity: number; refund: number }[];
 };
-type View = 'dashboard' | 'checkout' | 'inventory' | 'sales' | 'returns' | 'purchases' | 'reports' | 'branches' | 'transfers' | 'customers';
+type View = 'dashboard' | 'checkout' | 'inventory' | 'sales' | 'returns' | 'purchases' | 'reports' | 'branches' | 'transfers' | 'customers' | 'promotions';
+type Promotion = {
+  promotion_id: number;
+  name: string;
+  coupon_code: string | null;
+  discount_type: 'percentage' | 'fixed';
+  discount_value: string;
+  minimum_subtotal: string;
+  maximum_discount: string | null;
+  usage_limit: number | null;
+  usage_count: number;
+  starts_at: string;
+  ends_at: string;
+  active: boolean;
+};
+type PromotionQuote = {
+  promotion_id: number | null;
+  name: string | null;
+  coupon_code: string | null;
+  discount_amount: number;
+  subtotal: number;
+  total: number;
+};
 type Branch = { branch_id: number; name: string; address: string | null };
 type BranchUser = { user_id: number; full_name: string; email: string; role: 'manager' | 'cashier'; created_at: string };
 type StockTransfer = {
@@ -303,6 +329,25 @@ function App() {
   const [customerPaymentAmount, setCustomerPaymentAmount] = useState('');
   const [customerTransactions, setCustomerTransactions] = useState<CustomerTransaction[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [promotions, setPromotions] = useState<Promotion[]>([]);
+  const [promotionLoading, setPromotionLoading] = useState(false);
+  const [promotionSaving, setPromotionSaving] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [promotionQuote, setPromotionQuote] = useState<PromotionQuote | null>(null);
+  const [quotedCouponCode, setQuotedCouponCode] = useState('');
+  const [promotionQuoteLoading, setPromotionQuoteLoading] = useState(false);
+  const [couponError, setCouponError] = useState('');
+  const [promotionForm, setPromotionForm] = useState({
+    name: '',
+    coupon_code: '',
+    discount_type: 'percentage' as 'percentage' | 'fixed',
+    discount_value: '',
+    minimum_subtotal: '0',
+    maximum_discount: '',
+    usage_limit: '',
+    starts_at: '',
+    ends_at: '',
+  });
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [selectedPurchaseOrder, setSelectedPurchaseOrder] = useState<PurchaseOrderDetail | null>(null);
@@ -787,6 +832,86 @@ function App() {
     }
   }
 
+  async function refreshPromotions() {
+    setPromotionLoading(true);
+    try {
+      const response = await api.get<{ data: Promotion[] }>('/promotions');
+      setPromotions(response.data.data.map(promotion => ({
+        ...promotion,
+        promotion_id: Number(promotion.promotion_id),
+        usage_count: Number(promotion.usage_count),
+      })));
+    } catch {
+      setNotice({ type: 'error', text: 'Could not load promotions.' });
+    } finally {
+      setPromotionLoading(false);
+    }
+  }
+
+  async function quoteCoupon(code: string) {
+    if (subtotal <= 0) {
+      setPromotionQuote(null);
+      setCouponError('Add products to the sale before applying a coupon.');
+      return;
+    }
+    setPromotionQuoteLoading(true);
+    try {
+      const response = await api.post<{ data: PromotionQuote }>('/promotions/quote', {
+        subtotal,
+        coupon_code: code.trim() || undefined,
+      });
+      setPromotionQuote(response.data.data);
+      setQuotedCouponCode(code.trim().toUpperCase());
+      setCouponError('');
+    } catch (error) {
+      setPromotionQuote(null);
+      setQuotedCouponCode('');
+      const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
+      setCouponError(message ?? 'Could not apply this coupon.');
+    } finally {
+      setPromotionQuoteLoading(false);
+    }
+  }
+
+  async function savePromotion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPromotionSaving(true);
+    try {
+      await api.post('/promotions', {
+        name: promotionForm.name.trim(),
+        coupon_code: promotionForm.coupon_code.trim() || undefined,
+        discount_type: promotionForm.discount_type,
+        discount_value: Number(promotionForm.discount_value),
+        minimum_subtotal: Number(promotionForm.minimum_subtotal || 0),
+        maximum_discount: promotionForm.maximum_discount ? Number(promotionForm.maximum_discount) : undefined,
+        usage_limit: promotionForm.usage_limit ? Number(promotionForm.usage_limit) : undefined,
+        starts_at: new Date(promotionForm.starts_at).toISOString(),
+        ends_at: new Date(promotionForm.ends_at).toISOString(),
+      });
+      setPromotionForm({
+        name: '', coupon_code: '', discount_type: 'percentage', discount_value: '',
+        minimum_subtotal: '0', maximum_discount: '', usage_limit: '', starts_at: '', ends_at: '',
+      });
+      setNotice({ type: 'success', text: 'Promotion created.' });
+      await refreshPromotions();
+    } catch (error) {
+      const responseData = (error as { response?: { data?: { message?: string; errors?: { message: string }[] } } }).response?.data;
+      setNotice({ type: 'error', text: responseData?.errors?.[0]?.message ?? responseData?.message ?? 'Could not create promotion.' });
+    } finally {
+      setPromotionSaving(false);
+    }
+  }
+
+  async function setPromotionStatus(promotion: Promotion) {
+    try {
+      await api.patch(`/promotions/${promotion.promotion_id}/status`, { active: !promotion.active });
+      await refreshPromotions();
+    } catch (error) {
+      const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
+      setNotice({ type: 'error', text: message ?? 'Could not update promotion.' });
+    }
+  }
+
   async function saveCustomer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
@@ -950,6 +1075,7 @@ function App() {
       .catch(() => setNotice({ type: 'error', text: 'Could not connect to the POS server.' }))
       .finally(() => setLoading(false));
     void refreshCustomers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   useEffect(() => {
@@ -972,8 +1098,17 @@ function App() {
   }, [view]);
 
   useEffect(() => {
+    // Customer list requests are synchronized with the active view and search text.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (view === 'customers') void refreshCustomers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, customerSearch]);
+
+  useEffect(() => {
+    // Promotion management data is loaded only while its view is active.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (view === 'promotions') void refreshPromotions();
+  }, [view]);
 
   const filteredProducts = useMemo(() => {
     const term = search.toLowerCase().trim();
@@ -986,11 +1121,45 @@ function App() {
     });
   }, [products, search, category]);
 
-  const total = cart.reduce((sum, item) => sum + Number(item.selling_price) * item.cartQuantity, 0);
+  const subtotal = cart.reduce((sum, item) => sum + Number(item.selling_price) * item.cartQuantity, 0);
+  const promotionReady = subtotal === 0 || (!promotionQuoteLoading
+    && promotionQuote?.subtotal === subtotal
+    && quotedCouponCode === couponCode.trim().toUpperCase());
+  const promoDiscount = promotionReady ? promotionQuote?.discount_amount ?? 0 : 0;
+  const loyaltyDiscount = selectedCustomerId
+    ? Math.min(Math.max(0, subtotal - promoDiscount), Math.max(0, Number(loyaltyRedemption) || 0))
+    : 0;
+  const total = Math.max(0, Math.round((subtotal - promoDiscount - loyaltyDiscount) * 100) / 100);
   const itemCount = cart.reduce((sum, item) => sum + item.cartQuantity, 0);
   const change = Math.max(0, Number(amountPaid || 0) - total);
+
+  useEffect(() => {
+    if (!subtotal || couponCode.trim()) return;
+    let active = true;
+    api.post<{ data: PromotionQuote }>('/promotions/quote', { subtotal })
+      .then(response => {
+        if (active) {
+          setPromotionQuote(response.data.data);
+          setQuotedCouponCode('');
+          setCouponError('');
+        }
+      })
+      .catch(error => {
+        if (active) {
+          setPromotionQuote(null);
+          const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
+          setCouponError(message ?? 'Could not check automatic promotions.');
+        }
+      })
+      .finally(() => {
+        if (active) setPromotionQuoteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [subtotal, couponCode]);
   const selectedReturnTotal = returnSale?.items.reduce(
-    (sum, item) => sum + Math.min(Number(returnQuantities[item.sale_item_id] || 0), item.returnable_quantity) * Number(item.unit_price),
+    (sum, item) => sum + Math.round(Math.min(Number(returnQuantities[item.sale_item_id] || 0), item.returnable_quantity) * Number(item.unit_price) * 100) / 100,
     0,
   ) ?? 0;
   const reportTotals = managementReports ? {
@@ -1028,6 +1197,7 @@ function App() {
     reference?: string | null,
     cashierName = user?.fullName ?? 'Cashier',
     createdAt = new Date().toISOString(),
+    discountAmount = 0,
   ) {
     const receiptWindow = window.open('', '_blank', 'width=420,height=700');
     if (!receiptWindow) {
@@ -1035,7 +1205,7 @@ function App() {
       return;
     }
     const lines = items.map(item => `<tr><td>${item.name}</td><td>${item.quantity} x ${money(Number(item.unit_price))}</td><td>${money(Number(item.subtotal ?? Number(item.unit_price) * Number(item.quantity)))}</td></tr>`).join('');
-    receiptWindow.document.write(`<html><head><title>Receipt #${saleId}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.meta{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Receipt #${saleId}<br>${formatDateTime(createdAt)}<br>Cashier: ${cashierName}</p><table>${lines}</table><p class="total">Total: ${money(saleTotal)}<br>Paid: ${money(paid)}<br>Method: ${method}<br>${reference ? `Reference: ${reference}<br>` : ''}Change: ${money(Math.max(0, paid - saleTotal))}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
+    receiptWindow.document.write(`<html><head><title>Receipt #${saleId}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.meta{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Receipt #${saleId}<br>${formatDateTime(createdAt)}<br>Cashier: ${cashierName}</p><table>${lines}</table><p class="total">${discountAmount > 0 ? `Savings: -${money(discountAmount)}<br>` : ''}Total: ${money(saleTotal)}<br>Paid: ${money(paid)}<br>Method: ${method}<br>${reference ? `Reference: ${reference}<br>` : ''}Change: ${money(Math.max(0, paid - saleTotal))}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
     receiptWindow.document.close();
     receiptWindow.focus();
     receiptWindow.print();
@@ -1080,8 +1250,18 @@ function App() {
 
   async function completeSale() {
     const parsedAmountPaid = parseAmount(amountPaid);
+    if (!promotionReady) {
+      setNotice({ type: 'error', text: couponError || 'Wait for promotion pricing or apply the entered coupon code.' });
+      return;
+    }
     if (!cart.length || parsedAmountPaid === null) {
       setNotice({ type: 'error', text: 'Enter a valid payment amount.' });
+      return;
+    }
+    const pointsToRedeem = Number(loyaltyRedemption || 0);
+    if (pointsToRedeem < 0 || !Number.isInteger(pointsToRedeem) || pointsToRedeem % 100 !== 0
+      || pointsToRedeem > subtotal - promoDiscount) {
+      setNotice({ type: 'error', text: 'Loyalty redemption must be in 100-point blocks and cannot exceed the discounted sale total.' });
       return;
     }
     if (paymentMethod === 'store_credit' && !selectedCustomerId) {
@@ -1104,13 +1284,14 @@ function App() {
     setCheckingOut(true);
     setNotice(null);
     try {
-      const response = await api.post<{ data: { sale_id: number; change: number } }>('/sales', {
+      const response = await api.post<{ data: { sale_id: number; change: number; discount_amount: number; loyalty_discount_amount: number } }>('/sales', {
         items: cart.map(item => ({ product_id: Number(item.product_id), quantity: item.cartQuantity })),
         payment_method: paymentMethod,
         amount_paid: parsedAmountPaid,
         payment_reference: paymentReference.trim() || undefined,
         customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
         loyalty_points_redeemed: selectedCustomerId ? Number(loyaltyRedemption || 0) : undefined,
+        coupon_code: couponCode.trim() || undefined,
       });
       const completedItems = [...cart];
       setNotice({
@@ -1121,12 +1302,16 @@ function App() {
         name: item.name,
         quantity: item.cartQuantity,
         unit_price: item.selling_price,
-      })), parsedAmountPaid, paymentMethod, total, paymentReference);
+      })), parsedAmountPaid, paymentMethod, total, paymentReference, user?.fullName, new Date().toISOString(), response.data.data.discount_amount + response.data.data.loyalty_discount_amount);
       setCart([]);
       setAmountPaid('');
       setPaymentReference('');
       setSelectedCustomerId('');
       setLoyaltyRedemption('0');
+      setCouponCode('');
+      setPromotionQuote(null);
+      setQuotedCouponCode('');
+      setCouponError('');
       await refreshCatalog();
       if (view === 'inventory') await refreshInventory();
     } catch (error) {
@@ -1201,6 +1386,7 @@ function App() {
             <button className={`nav-item ${view === 'returns' ? 'active' : ''}`} onClick={() => setView('returns')}><RotateCcw size={18} /> Returns</button>
             <button className={`nav-item ${view === 'customers' ? 'active' : ''}`} onClick={() => setView('customers')}><UserRound size={18} /> Customers</button>
             {canManageProducts() && <button className={`nav-item ${view === 'purchases' ? 'active' : ''}`} onClick={() => setView('purchases')}><Truck size={18} /> Purchasing</button>}
+            {canManageProducts() && <button className={`nav-item ${view === 'promotions' ? 'active' : ''}`} onClick={() => setView('promotions')}><Tag size={18} /> Promotions</button>}
             {canManageProducts() && <button className={`nav-item ${view === 'transfers' ? 'active' : ''}`} onClick={() => void showTransfers()}><ArrowLeftRight size={18} /> Stock transfers</button>}
             {user.role === 'admin' && <button className={`nav-item ${view === 'branches' ? 'active' : ''}`} onClick={() => void showBranches()}><Building2 size={18} /> Branches & users</button>}
           </nav>
@@ -1208,10 +1394,39 @@ function App() {
         </aside>
 
         <main className="workspace">
-          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' || view === 'customers' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'customers' ? 'Customers & credit accounts' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(clockNow)}</div></div>
+          <div className="page-heading"><div><p className="eyebrow">{view === 'dashboard' ? 'OVERVIEW' : view === 'checkout' ? 'POINT OF SALE' : view === 'inventory' || view === 'transfers' ? 'STOCK CONTROL' : view === 'returns' ? 'CUSTOMER SERVICE' : view === 'purchases' ? 'SUPPLY CHAIN' : view === 'reports' || view === 'branches' || view === 'customers' || view === 'promotions' ? 'MANAGEMENT' : 'REPORTING'}</p><h1>{view === 'dashboard' ? 'Dashboard' : view === 'checkout' ? 'New transaction' : view === 'inventory' ? 'Inventory' : view === 'returns' ? 'Returns & refunds' : view === 'purchases' ? 'Supplier & purchasing' : view === 'reports' ? 'Reports' : view === 'branches' ? 'Branches & users' : view === 'customers' ? 'Customers & credit accounts' : view === 'promotions' ? 'Promotions & coupons' : view === 'transfers' ? 'Stock transfers' : 'Sales history'}</h1></div><div className="date-label">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(clockNow)}</div></div>
           {notice && <div className={`notice ${notice.type}`}><span>{notice.type === 'success' ? <CheckCircle2 size={18} /> : '!'}</span>{notice.text}</div>}
 
-          {view === 'customers' ? <div className="dashboard-content">
+          {view === 'promotions' ? <div className="dashboard-content">
+            <section className="panel dashboard-panel">
+              <div className="panel-heading"><div><h2>Create a promotion</h2><p>Set an optional coupon code, discount, schedule and redemption limits</p></div><button className="icon-button" onClick={() => void refreshPromotions()} aria-label="Refresh promotions"><RefreshCw size={16} /></button></div>
+              <form className="catalog-controls" onSubmit={event => void savePromotion(event)}>
+                <input value={promotionForm.name} onChange={event => setPromotionForm({ ...promotionForm, name: event.target.value })} placeholder="Promotion name" minLength={2} maxLength={120} required />
+                <input value={promotionForm.coupon_code} onChange={event => setPromotionForm({ ...promotionForm, coupon_code: event.target.value.toUpperCase() })} placeholder="Coupon code (blank = automatic)" maxLength={40} />
+                <select value={promotionForm.discount_type} onChange={event => setPromotionForm({ ...promotionForm, discount_type: event.target.value as 'percentage' | 'fixed' })}>
+                  <option value="percentage">Percentage</option><option value="fixed">Fixed LKR</option>
+                </select>
+                <input type="number" min="0.01" max={promotionForm.discount_type === 'percentage' ? 100 : undefined} step="0.01" value={promotionForm.discount_value} onChange={event => setPromotionForm({ ...promotionForm, discount_value: event.target.value })} placeholder={promotionForm.discount_type === 'percentage' ? 'Discount %' : 'Discount LKR'} required />
+                <input type="number" min="0" step="0.01" value={promotionForm.minimum_subtotal} onChange={event => setPromotionForm({ ...promotionForm, minimum_subtotal: event.target.value })} placeholder="Minimum subtotal" />
+                <input type="number" min="0.01" step="0.01" value={promotionForm.maximum_discount} onChange={event => setPromotionForm({ ...promotionForm, maximum_discount: event.target.value })} placeholder="Maximum discount (optional)" />
+                <input type="number" min="1" step="1" value={promotionForm.usage_limit} onChange={event => setPromotionForm({ ...promotionForm, usage_limit: event.target.value })} placeholder="Redemption limit (optional)" />
+                <label>Starts<input type="datetime-local" value={promotionForm.starts_at} onChange={event => setPromotionForm({ ...promotionForm, starts_at: event.target.value })} required /></label>
+                <label>Ends<input type="datetime-local" value={promotionForm.ends_at} onChange={event => setPromotionForm({ ...promotionForm, ends_at: event.target.value })} required /></label>
+                <button className="small-button" disabled={promotionSaving}>{promotionSaving ? 'Saving...' : 'Create promotion'}</button>
+              </form>
+            </section>
+            <section className="panel dashboard-panel">
+              <div className="panel-heading"><div><h2>Branch promotions</h2><p>Active campaigns and coupon usage</p></div></div>
+              {promotionLoading ? <div className="dashboard-empty">Loading promotions...</div> : <div className="inventory-list">
+                {promotions.map(promotion => <div className="inventory-row" key={promotion.promotion_id}>
+                  <div><strong>{promotion.name} · {promotion.coupon_code || 'Automatic'}</strong><span>{promotion.discount_type === 'percentage' ? `${promotion.discount_value}%` : money(Number(promotion.discount_value))} off · Minimum {money(Number(promotion.minimum_subtotal))}</span></div>
+                  <div><strong>{promotion.usage_count}{promotion.usage_limit ? ` / ${promotion.usage_limit}` : ''} uses</strong><span>{formatDateTime(promotion.starts_at)} – {formatDateTime(promotion.ends_at)}</span></div>
+                  <button type="button" className="small-button secondary-button" onClick={() => void setPromotionStatus(promotion)}>{promotion.active ? 'Disable' : 'Enable'}</button>
+                </div>)}
+                {!promotions.length && <div className="empty-state">No promotions have been created for this branch.</div>}
+              </div>}
+            </section>
+          </div> : view === 'customers' ? <div className="dashboard-content">
             <section className="panel dashboard-panel">
               <div className="panel-heading"><div><h2>Customer accounts</h2><p>Manage loyalty points, credit limits and balances</p></div><button className="icon-button" onClick={() => void refreshCustomers()} aria-label="Refresh customers"><RefreshCw size={16} /></button></div>
               <form className="catalog-controls" onSubmit={event => void saveCustomer(event)}>
@@ -1395,14 +1610,14 @@ function App() {
                 return <div className={`sale-entry ${expanded ? 'expanded' : ''}`} key={sale.sale_id}>
                   <button className="sale-row" onClick={() => void toggleSaleDetails(sale.sale_id)} aria-expanded={expanded}>
                     <div><strong>Sale #{sale.sale_id}</strong><span>{formatDateTime(sale.created_at)} · {sale.cashier}</span></div>
-                    <div><strong>{money(Number(sale.total_amount))}</strong><span>{sale.item_count} item{sale.item_count === 1 ? '' : 's'}</span></div>
+                    <div><strong>{money(Number(sale.total_amount))}</strong><span>{Number(sale.discount_amount ?? 0) + Number(sale.loyalty_discount_amount ?? 0) > 0 ? `${sale.promotion_name ?? 'Discount'} · saved ${money(Number(sale.discount_amount ?? 0) + Number(sale.loyalty_discount_amount ?? 0))}` : `${sale.item_count} item${sale.item_count === 1 ? '' : 's'}`}</span></div>
                     <div><span className="payment-badge">{sale.payment_method === 'bank_transfer' ? 'Transfer' : sale.payment_method[0].toUpperCase() + sale.payment_method.slice(1)}</span><span className="sale-status">{sale.status}</span></div>
                     <div className="sale-paid"><strong>Paid {money(Number(sale.amount_paid))}</strong><span>Change {money(Number(sale.change_amount))}</span><span className="sale-expand">{expanded ? 'Hide details' : 'View details'} {expanded ? '▲' : '▼'}</span></div>
                   </button>
                   {expanded && <div className="sale-details">
                     {saleDetailLoading === sale.sale_id && <div className="detail-loading">Loading transaction details...</div>}
-                    {detail && <><div className="detail-header"><div><strong>Transaction details</strong><span>Payment completed {formatDateTime(detail.paid_at)}</span></div><button className="small-button" onClick={() => printReceipt(detail.sale_id, detail.items, Number(detail.amount_paid), detail.payment_method, Number(detail.total_amount), detail.payment_reference, detail.cashier, detail.created_at)}>Print receipt</button></div>
-                      <div className="detail-grid"><div><span>Cashier</span><strong>{detail.cashier}</strong><small>{detail.cashier_email}</small></div><div><span>Payment method</span><strong>{detail.payment_method === 'bank_transfer' ? 'Bank transfer' : detail.payment_method === 'store_credit' ? 'Store credit' : detail.payment_method[0].toUpperCase() + detail.payment_method.slice(1)}</strong><small>{detail.payment_reference ? `Reference: ${detail.payment_reference}` : 'No reference recorded'}</small></div><div><span>Payment breakdown</span><strong>Paid {money(Number(detail.amount_paid))}</strong><small>Change {money(Number(detail.change_amount))}</small></div></div>
+                    {detail && <><div className="detail-header"><div><strong>Transaction details</strong><span>Payment completed {formatDateTime(detail.paid_at)}{Number(detail.discount_amount) + Number(detail.loyalty_discount_amount) > 0 ? ` · Saved ${money(Number(detail.discount_amount) + Number(detail.loyalty_discount_amount))}` : ''}</span></div><button className="small-button" onClick={() => printReceipt(detail.sale_id, detail.items, Number(detail.amount_paid), detail.payment_method, Number(detail.total_amount), detail.payment_reference, detail.cashier, detail.created_at, Number(detail.discount_amount ?? 0) + Number(detail.loyalty_discount_amount ?? 0))}>Print receipt</button></div>
+                      <div className="detail-grid"><div><span>Cashier</span><strong>{detail.cashier}</strong><small>{detail.cashier_email}</small></div><div><span>Payment method</span><strong>{detail.payment_method === 'bank_transfer' ? 'Bank transfer' : detail.payment_method === 'store_credit' ? 'Store credit' : detail.payment_method[0].toUpperCase() + detail.payment_method.slice(1)}</strong><small>{detail.payment_reference ? `Reference: ${detail.payment_reference}` : detail.promotion_name ? `Promotion: ${detail.promotion_name}` : 'No reference recorded'}</small></div><div><span>Payment breakdown</span><strong>Paid {money(Number(detail.amount_paid))}</strong><small>Change {money(Number(detail.change_amount))}</small></div></div>
                       <div className="detail-items"><div className="detail-item-row detail-item-head"><span>Item</span><span>Qty</span><span>Unit price</span><span>Subtotal</span></div>{detail.items.map(item => <div className="detail-item-row" key={item.sale_item_id}><div><strong>{item.name}</strong><small>Barcode: {item.barcode}</small></div><span>{item.quantity}</span><span>{money(Number(item.unit_price))}</span><strong>{money(Number(item.subtotal))}</strong></div>)}</div>
                       <div className="detail-total"><span>Sale total</span><strong>{money(Number(detail.total_amount))}</strong></div>
                     </>}
@@ -1429,7 +1644,7 @@ function App() {
               })}</div>
               <label className="return-reason">Refund reason<textarea value={returnReason} onChange={event => setReturnReason(event.target.value)} placeholder="Why is the customer returning these items?" maxLength={500} rows={3} required /></label>
               <div className="return-total"><span>Refund total</span><strong>{money(selectedReturnTotal)}</strong></div>
-              <div className="return-actions"><span>Items will be added back to inventory and refunded using the original payment method.</span><button className="complete-button" onClick={() => void submitReturn()} disabled={returnSubmitting || selectedReturnTotal <= 0}>{returnSubmitting ? 'Processing...' : 'Record return & print bill'}</button></div>
+              <div className="return-actions"><span>Items will be added back to inventory and refunded using the original payment method.</span><button className="complete-button" onClick={() => void submitReturn()} disabled={returnSubmitting || !returnSale.items.some(item => Number(returnQuantities[item.sale_item_id] || 0) > 0)}>{returnSubmitting ? 'Processing...' : 'Record return & print bill'}</button></div>
             </div>}
             {!returnLoading && !returnSale && <div className="empty-state">Search by receipt number to begin a return.</div>}
           </section>}
@@ -1442,7 +1657,7 @@ function App() {
             {cart.map(item => <div className="cart-item" key={item.product_id}><div className="cart-item-info"><strong>{item.name}</strong><span>{money(Number(item.selling_price))} each</span></div><div className="quantity-controls"><button onClick={() => updateQuantity(item.product_id, -1)} aria-label={`Decrease ${item.name}`}><Minus size={13} /></button><span>{item.cartQuantity}</span><button onClick={() => updateQuantity(item.product_id, 1)} aria-label={`Increase ${item.name}`}><Plus size={13} /></button></div><strong className="line-total">{money(Number(item.selling_price) * item.cartQuantity)}</strong><button className="remove-button" onClick={() => setCart(current => current.filter(cartItem => cartItem.product_id !== item.product_id))} aria-label={`Remove ${item.name}`}><Trash2 size={15} /></button></div>)}
           </div>
           <div className="checkout-bottom">
-            <div className="totals"><div><span>Subtotal</span><strong>{money(total)}</strong></div><div><span>Tax</span><strong>{money(0)}</strong></div><div className="grand-total"><span>Total</span><strong>{money(total)}</strong></div></div>
+            <div className="totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{promoDiscount > 0 && <div><span>{promotionQuote?.name ?? 'Promotion'}</span><strong>-{money(promoDiscount)}</strong></div>}{loyaltyDiscount > 0 && <div><span>Loyalty points</span><strong>-{money(loyaltyDiscount)}</strong></div>}<div><span>Tax</span><strong>{money(0)}</strong></div><div className="grand-total"><span>Total</span><strong>{money(total)}</strong></div></div>
             <div className="payment-section">
               <p className="section-label">Customer & loyalty</p>
               <label className="amount-label">Customer
@@ -1454,13 +1669,28 @@ function App() {
               {selectedCustomerId && <label className="amount-label">Redeem points (100 pts = LKR 100)
                 <input type="number" min="0" step="100" value={loyaltyRedemption} onChange={event => setLoyaltyRedemption(event.target.value)} />
               </label>}
+              <p className="section-label">Promotion / coupon</p>
+              <div className="catalog-controls coupon-controls">
+                <input value={couponCode} onChange={event => {
+                  setCouponCode(event.target.value.toUpperCase());
+                  setPromotionQuote(null);
+                  setQuotedCouponCode('');
+                  setCouponError('');
+                }} placeholder="Coupon code" maxLength={40} aria-label="Coupon code" />
+                <button type="button" className="small-button" onClick={() => void quoteCoupon(couponCode)} disabled={promotionQuoteLoading}>
+                  {promotionQuoteLoading ? 'Checking...' : couponCode.trim() ? 'Apply code' : 'Check offers'}
+                </button>
+              </div>
+              {promotionQuoteLoading && <span className="cashier-note">Checking eligible promotions...</span>}
+              {couponError && <span className="dashboard-warning">{couponError}</span>}
+              {promotionReady && promotionQuote?.name && <span className="dashboard-success">Applied: {promotionQuote.name}</span>}
               <p className="section-label">Payment method</p>
               <div className="payment-options">{(['cash', 'card', 'bank_transfer', 'store_credit'] as PaymentMethod[]).map(method => <button className={paymentMethod === method ? 'selected' : ''} key={method} onClick={() => { setPaymentMethod(method); setPaymentReference(''); if (method === 'store_credit') setAmountPaid('0'); }}>{method === 'cash' ? <Banknote size={17} /> : method === 'card' ? <CreditCard size={17} /> : <WalletCards size={17} />}<span>{method === 'bank_transfer' ? 'Transfer' : method === 'store_credit' ? 'Credit' : method[0].toUpperCase() + method.slice(1)}</span></button>)}</div>
               {paymentMethod !== 'store_credit' && <label className="amount-label">{paymentMethod === 'cash' ? 'Amount received' : 'Amount paid'}<input type="text" inputMode="decimal" value={amountPaid} onChange={event => setAmountPaid(event.target.value)} placeholder="0.00" /></label>}
               {paymentMethod !== 'cash' && paymentMethod !== 'store_credit' && <label className="amount-label">Payment reference<input value={paymentReference} onChange={event => setPaymentReference(event.target.value)} placeholder="Receipt or transfer reference" /></label>}
               {(parseAmount(amountPaid) ?? 0) >= total && total > 0 && paymentMethod !== 'store_credit' && <div className="change-row"><span>Change</span><strong>{money(change)}</strong></div>}
             </div>
-            <button className="complete-button" onClick={completeSale} disabled={checkingOut || !cart.length || (paymentMethod !== 'store_credit' && (parseAmount(amountPaid) ?? 0) < total)}>{checkingOut ? 'Processing...' : `Complete sale · ${money(total)}`}</button>
+            <button className="complete-button" onClick={completeSale} disabled={checkingOut || !cart.length || !promotionReady || (paymentMethod !== 'store_credit' && (parseAmount(amountPaid) ?? 0) < total)}>{checkingOut ? 'Processing...' : `Complete sale · ${money(total)}`}</button>
             <div className="cashier-note"><UserRound size={14} /> Sale will be recorded under {user.fullName}</div>
           </div>
         </aside>}
