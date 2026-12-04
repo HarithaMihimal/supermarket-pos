@@ -241,6 +241,13 @@ const formatDateTime = (value: string | Date) => new Intl.DateTimeFormat(undefin
   timeStyle: 'short',
 }).format(new Date(value));
 
+const escapeHtml = (value: string | number) => String(value)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
 function App() {
   const [clockNow, setClockNow] = useState(() => new Date());
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -1204,8 +1211,68 @@ function App() {
       setNotice({ type: 'error', text: 'Allow pop-ups to print the receipt.' });
       return;
     }
-    const lines = items.map(item => `<tr><td>${item.name}</td><td>${item.quantity} x ${money(Number(item.unit_price))}</td><td>${money(Number(item.subtotal ?? Number(item.unit_price) * Number(item.quantity)))}</td></tr>`).join('');
-    receiptWindow.document.write(`<html><head><title>Receipt #${saleId}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.meta{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Receipt #${saleId}<br>${formatDateTime(createdAt)}<br>Cashier: ${cashierName}</p><table>${lines}</table><p class="total">${discountAmount > 0 ? `Savings: -${money(discountAmount)}<br>` : ''}Total: ${money(saleTotal)}<br>Paid: ${money(paid)}<br>Method: ${method}<br>${reference ? `Reference: ${reference}<br>` : ''}Change: ${money(Math.max(0, paid - saleTotal))}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
+    const lines = items.map(item => `<tr>
+      <td class="item-name">${escapeHtml(item.name)}<small>${escapeHtml(item.quantity)} × ${escapeHtml(money(Number(item.unit_price)))}</small></td>
+      <td class="item-total">${escapeHtml(money(Number(item.subtotal ?? Number(item.unit_price) * Number(item.quantity))))}</td>
+    </tr>`).join('');
+    const shopName = escapeHtml(shopSettings?.name ?? 'Supermarket POS');
+    const footer = escapeHtml(shopSettings?.receipt_footer ?? 'Thank you for shopping with us!');
+    const safeReference = reference ? `<div class="detail-row"><span>Reference</span><strong>${escapeHtml(reference)}</strong></div>` : '';
+    const discount = discountAmount > 0
+      ? `<div class="detail-row saving"><span>You saved</span><strong>−${escapeHtml(money(discountAmount))}</strong></div>`
+      : '';
+    receiptWindow.document.write(`<!doctype html>
+      <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Receipt #${escapeHtml(saleId)}</title>
+      <style>
+        *{box-sizing:border-box}
+        body{margin:0;padding:16px;background:#eef3f6;color:#172b3a;font-family:Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        .receipt{width:100%;max-width:380px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 12px 32px #17324d1c}
+        .brand{position:relative;padding:26px 22px 22px;text-align:center;color:#fff;background:linear-gradient(135deg,#087e78,#124b72)}
+        .brand:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#f6bd4b 0 34%,#f1835b 34% 67%,#9bd7c5 67%)}
+        .brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;margin-bottom:8px;border:1px solid #ffffff80;border-radius:11px;background:#ffffff20;font-size:18px;font-weight:800}
+        h1{margin:0;font-size:21px;letter-spacing:.3px} .subtitle{margin:5px 0 0;color:#d9f3ee;font-size:10px;letter-spacing:1.8px;text-transform:uppercase}
+        .receipt-title{padding:18px 22px 13px;text-align:center}
+        .receipt-title h2{margin:0;color:#123e5b;font-size:16px}.receipt-title p{margin:6px 0 0;color:#617481;font-size:10px;line-height:1.6}
+        .meta{display:flex;justify-content:space-between;gap:12px;margin:0 18px 15px;padding:10px 12px;border-radius:9px;background:#edf7f5;font-size:10px}
+        .meta span{color:#60727c}.meta strong{display:block;margin-top:3px;color:#173b51;font-size:10px}
+        table{width:100%;border-collapse:collapse;font-size:10px}
+        thead{color:#fff;background:#173f5f}th{padding:9px 18px;text-align:left;font-size:9px;letter-spacing:.7px;text-transform:uppercase}
+        th:last-child,td.item-total{text-align:right}
+        td{padding:10px 18px;border-bottom:1px solid #e8eef1;vertical-align:top}
+        .item-name{font-weight:700;color:#203849}.item-name small{display:block;margin-top:4px;color:#72838d;font-size:9px;font-weight:400}
+        .item-total{white-space:nowrap;color:#203849;font-weight:700}
+        .summary{margin:14px 18px 0;padding:12px;background:#f5f8fa;border-radius:10px}
+        .detail-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;color:#596b75;font-size:10px}
+        .detail-row strong{color:#203849;text-align:right}
+        .saving,.saving strong{color:#087e62}
+        .grand-total{display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:12px;border-radius:8px;color:#fff;background:linear-gradient(110deg,#087e78,#12648a)}
+        .grand-total span{font-size:11px;font-weight:700}.grand-total strong{font-size:18px}
+        .thank-you{margin:15px 18px 18px;padding:12px 8px;border-top:1px dashed #cbd6db;color:#536975;text-align:center;font-size:10px;line-height:1.6}
+        .thank-you strong{display:block;color:#087e78;font-size:11px}
+        @media print{
+          @page{size:80mm auto;margin:3mm}
+          body{width:74mm;margin:0;padding:0;background:#fff}
+          .receipt{width:100%;max-width:none;border-radius:0;box-shadow:none}
+          .brand{padding:16px 12px 14px}
+          .receipt-title{padding:13px 10px 9px}
+          .meta{margin:0 8px 10px;padding:8px}
+          th{padding:7px 9px}td{padding:8px 9px}
+          .summary{margin:10px 8px 0;padding:9px}
+          .grand-total{padding:9px}
+          .thank-you{margin:12px 8px;padding:10px 4px}
+        }
+      </style></head><body><main class="receipt">
+        <header class="brand"><div class="brand-mark">M</div><h1>${shopName}</h1><p class="subtitle">Thank you for shopping with us</p></header>
+        <section class="receipt-title"><h2>Sales receipt</h2><p>Receipt #${escapeHtml(saleId)}</p></section>
+        <section class="meta"><div><span>Date &amp; time</span><strong>${escapeHtml(formatDateTime(createdAt))}</strong></div><div><span>Cashier</span><strong>${escapeHtml(cashierName)}</strong></div></section>
+        <table><thead><tr><th>Item</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table>
+        <section class="summary">${discount}${safeReference}<div class="detail-row"><span>Payment</span><strong>${escapeHtml(method === 'bank_transfer' ? 'Bank transfer' : method === 'store_credit' ? 'Store credit' : method)}</strong></div>
+          <div class="detail-row"><span>Amount paid</span><strong>${escapeHtml(money(paid))}</strong></div>
+          <div class="grand-total"><span>Total</span><strong>${escapeHtml(money(saleTotal))}</strong></div>
+          <div class="detail-row"><span>Change</span><strong>${escapeHtml(money(Math.max(0, paid - saleTotal)))}</strong></div>
+        </section><footer class="thank-you"><strong>We appreciate your visit!</strong>${footer}</footer>
+      </main></body></html>`);
     receiptWindow.document.close();
     receiptWindow.focus();
     receiptWindow.print();
@@ -1219,9 +1286,49 @@ function App() {
     }
     const items = returnResult.items.map(returnItem => {
       const saleItem = sale.items.find(item => item.sale_item_id === returnItem.sale_item_id);
-      return `<tr><td>${saleItem?.name ?? 'Returned item'}</td><td>${returnItem.quantity}</td><td>${money(returnItem.refund)}</td></tr>`;
+      return `<tr><td class="item-name">${escapeHtml(saleItem?.name ?? 'Returned item')}<small>Returned quantity: ${escapeHtml(returnItem.quantity)}</small></td><td class="item-total">${escapeHtml(money(returnItem.refund))}</td></tr>`;
     }).join('');
-    receiptWindow.document.write(`<html><head><title>Return #${returnResult.return_id}</title><style>body{font-family:Arial,sans-serif;width:320px;margin:20px auto;color:#111}h1{text-align:center;font-size:20px}p{text-align:center;font-size:12px}table{width:100%;font-size:11px;border-collapse:collapse}td{padding:5px 0;border-bottom:1px solid #ddd}td:last-child{text-align:right}.total{font-weight:bold;font-size:14px}.reason{text-align:left}</style></head><body><h1>${shopSettings?.name ?? 'Supermarket POS'}</h1><p>Return bill #${returnResult.return_id}<br>Original receipt #${sale.sale_id}<br>${formatDateTime(returnResult.created_at)}<br>Processed by: ${user?.fullName ?? 'Cashier'}</p><table><tr><th>Item</th><th>Qty</th><th>Refund</th></tr>${items}</table><p class="total">Refund total: ${money(Number(returnResult.refund_amount))}<br>Refund method: ${returnResult.refund_method === 'bank_transfer' ? 'Bank transfer' : returnResult.refund_method[0].toUpperCase() + returnResult.refund_method.slice(1)}</p><p class="reason">Reason: ${returnResult.reason}</p><p>${shopSettings?.receipt_footer ?? 'Thank you for shopping with us!'}</p></body></html>`);
+    const shopName = escapeHtml(shopSettings?.name ?? 'Supermarket POS');
+    const footer = escapeHtml(shopSettings?.receipt_footer ?? 'Thank you for shopping with us!');
+    const refundMethod = returnResult.refund_method === 'bank_transfer'
+      ? 'Bank transfer'
+      : returnResult.refund_method === 'store_credit'
+        ? 'Store credit'
+        : returnResult.refund_method[0].toUpperCase() + returnResult.refund_method.slice(1);
+    receiptWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Return #${escapeHtml(returnResult.return_id)}</title>
+      <style>
+        *{box-sizing:border-box}
+        body{margin:0;padding:16px;background:#eef3f6;color:#172b3a;font-family:Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        .receipt{width:100%;max-width:380px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 12px 32px #17324d1c}
+        .brand{position:relative;padding:26px 22px 22px;text-align:center;color:#fff;background:linear-gradient(135deg,#a34056,#653d70)}
+        .brand:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#f6bd4b 0 34%,#f1835b 34% 67%,#d4a9dd 67%)}
+        .brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;margin-bottom:8px;border:1px solid #ffffff80;border-radius:11px;background:#ffffff20;font-size:18px;font-weight:800}
+        h1{margin:0;font-size:21px;letter-spacing:.3px}.subtitle{margin:5px 0 0;color:#f7dfe7;font-size:10px;letter-spacing:1.8px;text-transform:uppercase}
+        .receipt-title{padding:18px 22px 13px;text-align:center}.receipt-title h2{margin:0;color:#713d59;font-size:16px}.receipt-title p{margin:6px 0 0;color:#617481;font-size:10px;line-height:1.6}
+        .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 18px 15px;padding:10px 12px;border-radius:9px;background:#fbf0f3;font-size:10px}
+        .meta span{color:#60727c}.meta strong{display:block;margin-top:3px;color:#633f55;font-size:10px}
+        table{width:100%;border-collapse:collapse;font-size:10px}thead{color:#fff;background:#75485f}th{padding:9px 18px;text-align:left;font-size:9px;letter-spacing:.7px;text-transform:uppercase}
+        th:last-child,td.item-total{text-align:right}td{padding:10px 18px;border-bottom:1px solid #eee7eb;vertical-align:top}
+        .item-name{font-weight:700;color:#3e3440}.item-name small{display:block;margin-top:4px;color:#82737e;font-size:9px;font-weight:400}
+        .item-total{white-space:nowrap;color:#3e3440;font-weight:700}
+        .summary{margin:14px 18px 0;padding:12px;border-radius:10px;background:#fbf6f8}
+        .detail-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;color:#596b75;font-size:10px}.detail-row strong{color:#3e3440;text-align:right}
+        .grand-total{display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:12px;border-radius:8px;color:#fff;background:linear-gradient(110deg,#a34056,#75485f)}
+        .grand-total span{font-size:11px;font-weight:700}.grand-total strong{font-size:18px}
+        .reason{margin:12px 18px 0;padding:10px 12px;border-left:3px solid #d2859c;border-radius:0 7px 7px 0;background:#fbf0f3;color:#4f4650;font-size:10px;line-height:1.5}
+        .thank-you{margin:15px 18px 18px;padding:12px 8px;border-top:1px dashed #d8cbd1;color:#536975;text-align:center;font-size:10px;line-height:1.6}
+        .thank-you strong{display:block;color:#75485f;font-size:11px}
+        @media print{@page{size:80mm auto;margin:3mm}body{width:74mm;margin:0;padding:0;background:#fff}.receipt{width:100%;max-width:none;border-radius:0;box-shadow:none}.brand{padding:16px 12px 14px}.receipt-title{padding:13px 10px 9px}.meta{margin:0 8px 10px;padding:8px}th{padding:7px 9px}td{padding:8px 9px}.summary{margin:10px 8px 0;padding:9px}.grand-total{padding:9px}.reason{margin:10px 8px 0}.thank-you{margin:12px 8px;padding:10px 4px}}
+      </style></head><body><main class="receipt">
+        <header class="brand"><div class="brand-mark">M</div><h1>${shopName}</h1><p class="subtitle">Customer care &amp; returns</p></header>
+        <section class="receipt-title"><h2>Return receipt</h2><p>Return #${escapeHtml(returnResult.return_id)}<br>Original sale #${escapeHtml(sale.sale_id)}</p></section>
+        <section class="meta"><div><span>Date &amp; time</span><strong>${escapeHtml(formatDateTime(returnResult.created_at))}</strong></div><div><span>Processed by</span><strong>${escapeHtml(user?.fullName ?? 'Cashier')}</strong></div></section>
+        <table><thead><tr><th>Returned item</th><th>Refund</th></tr></thead><tbody>${items}</tbody></table>
+        <section class="summary"><div class="detail-row"><span>Refund method</span><strong>${escapeHtml(refundMethod)}</strong></div><div class="grand-total"><span>Refund total</span><strong>${escapeHtml(money(Number(returnResult.refund_amount)))}</strong></div></section>
+        <p class="reason"><strong>Reason:</strong> ${escapeHtml(returnResult.reason)}</p>
+        <footer class="thank-you"><strong>Return recorded</strong>${footer}</footer>
+      </main></body></html>`);
     receiptWindow.document.close();
     receiptWindow.focus();
     receiptWindow.print();
