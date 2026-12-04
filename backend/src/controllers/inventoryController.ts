@@ -18,6 +18,18 @@ export async function listInventory(req: Request, res: Response, next: NextFunct
   }
 }
 
+export async function listStockAlerts(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.user) throw new Error('Authenticated user context is missing');
+    res.json({
+      success: true,
+      data: await inventoryService.listStockAlerts(req.user.branchId),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function adjustInventory(req: Request, res: Response, next: NextFunction) {
   try {
     if (!req.user) throw new Error('Authenticated user context is missing');

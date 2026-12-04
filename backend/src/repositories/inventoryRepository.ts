@@ -30,6 +30,19 @@ export async function listInventory(branchId: number, search?: string, lowStockO
   return result.rows;
 }
 
+export async function listStockAlerts(branchId: number) {
+  const result = await pool.query(`
+    SELECT i.product_id, p.name, p.barcode, i.quantity, i.reorder_level,
+           CASE WHEN i.quantity <= 0 THEN 'out_of_stock' ELSE 'low_stock' END AS severity
+    FROM inventory i
+    JOIN products p ON p.product_id = i.product_id
+    WHERE i.branch_id = $1 AND p.active = TRUE
+      AND i.quantity <= i.reorder_level
+    ORDER BY CASE WHEN i.quantity <= 0 THEN 0 ELSE 1 END, p.name
+  `, [branchId]);
+  return result.rows;
+}
+
 export async function adjustInventory(data: InventoryAdjustmentInput, branchId: number) {
   const client = await pool.connect();
 

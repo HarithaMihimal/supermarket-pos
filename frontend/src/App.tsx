@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CreditCard,
   ArrowLeftRight,
+  Bell,
   FileText,
   LayoutDashboard,
   Minus,
@@ -52,6 +53,14 @@ type InventoryItem = {
   quantity: string;
   reorder_level: string;
   low_stock: boolean;
+};
+type StockAlert = {
+  product_id: number;
+  name: string;
+  barcode: string;
+  quantity: string;
+  reorder_level: string;
+  severity: 'out_of_stock' | 'low_stock';
 };
 type PaymentMethod = 'cash' | 'card' | 'bank_transfer' | 'store_credit';
 type User = { userId: number; branchId: number; branchName: string; fullName: string; email: string; role: 'admin' | 'manager' | 'cashier' };
@@ -291,6 +300,10 @@ function App() {
   const [managementReports, setManagementReports] = useState<ManagementReports | null>(null);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [stockAlerts, setStockAlerts] = useState<StockAlert[]>([]);
+  const [stockAlertsLoading, setStockAlertsLoading] = useState(false);
+  const [stockAlertsError, setStockAlertsError] = useState('');
+  const [stockAlertsOpen, setStockAlertsOpen] = useState(false);
   const [inventorySearch, setInventorySearch] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [sales, setSales] = useState<SaleRecord[]>([]);
@@ -539,7 +552,7 @@ function App() {
       await api.post(`/purchases/orders/${selectedPurchaseOrder.purchase_order_id}/receive`, { items });
       setNotice({ type: 'success', text: 'Goods received and inventory updated.' });
       setSelectedPurchaseOrder(null);
-      await Promise.all([refreshPurchases(), refreshInventory(), refreshCatalog()]);
+      await Promise.all([refreshPurchases(), refreshInventory(), refreshCatalog(), refreshStockAlerts()]);
     } catch (error) {
       const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
       setNotice({ type: 'error', text: message ?? 'Could not receive goods.' });
@@ -704,6 +717,25 @@ function App() {
     }
   }
 
+  async function refreshStockAlerts(showLoading = false) {
+    if (showLoading) setStockAlertsLoading(true);
+    try {
+      const response = await api.get<{ data: StockAlert[] }>('/inventory/alerts');
+      setStockAlerts(response.data.data.map(alert => ({
+        ...alert,
+        product_id: Number(alert.product_id),
+        quantity: String(alert.quantity),
+        reorder_level: String(alert.reorder_level),
+      })));
+      setStockAlertsError('');
+    } catch (error) {
+      const message = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
+      setStockAlertsError(message ?? 'Could not refresh stock alerts.');
+    } finally {
+      if (showLoading) setStockAlertsLoading(false);
+    }
+  }
+
   async function refreshBranches() {
     setBranchLoading(true);
     try {
@@ -812,7 +844,7 @@ function App() {
       setTransferProductId('');
       setTransferQuantity('1');
       setTransferNote('');
-      await Promise.all([refreshStockTransfers(), refreshInventory(), refreshCatalog()]);
+      await Promise.all([refreshStockTransfers(), refreshInventory(), refreshCatalog(), refreshStockAlerts()]);
     } catch (error) {
       const responseData = (error as { response?: { data?: { message?: string; errors?: { field: string; message: string }[] } } }).response?.data;
       setNotice({ type: 'error', text: responseData?.errors?.[0]?.message ?? responseData?.message ?? 'Could not transfer stock.' });
@@ -1028,7 +1060,7 @@ function App() {
       });
       setNotice({ type: 'success', text: `Return recorded. Refund: ${money(Number(response.data.data.refund_amount))}` });
       printReturnBill(response.data.data, saleForBill);
-      await searchReturnReceipt();
+      await Promise.all([searchReturnReceipt(), refreshStockAlerts()]);
     } catch (error) {
       const responseData = (error as { response?: { data?: { message?: string; errors?: { field: string; message: string }[] } } }).response?.data;
       const validationError = responseData?.errors?.[0];
@@ -1082,6 +1114,16 @@ function App() {
       .catch(() => setNotice({ type: 'error', text: 'Could not connect to the POS server.' }))
       .finally(() => setLoading(false));
     void refreshCustomers();
+    void refreshStockAlerts();
+    const alertRefreshTimer = window.setInterval(() => void refreshStockAlerts(), 60_000);
+    const refreshAlertsWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshStockAlerts();
+    };
+    document.addEventListener('visibilitychange', refreshAlertsWhenVisible);
+    return () => {
+      window.clearInterval(alertRefreshTimer);
+      document.removeEventListener('visibilitychange', refreshAlertsWhenVisible);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -1420,6 +1462,7 @@ function App() {
       setQuotedCouponCode('');
       setCouponError('');
       await refreshCatalog();
+      await refreshStockAlerts();
       if (view === 'inventory') await refreshInventory();
     } catch (error) {
       const responseData = (error as {
@@ -1453,7 +1496,7 @@ function App() {
       setNotice({ type: 'success', text: 'Inventory updated successfully.' });
       setAdjustingProductId(null);
       setAdjustmentNote('');
-      await Promise.all([refreshInventory(), refreshCatalog()]);
+      await Promise.all([refreshInventory(), refreshCatalog(), refreshStockAlerts()]);
     } catch (error) {
       const responseData = (error as {
         response?: { data?: { message?: string; errors?: { field: string; message: string }[] } };
@@ -1478,6 +1521,52 @@ function App() {
         <div className="topbar-clock" aria-label={`Local date and time in ${timeZone}`}>
           <time dateTime={clockNow.toISOString()}>{clockDateFormatter.format(clockNow)} · {clockTimeFormatter.format(clockNow)}</time>
           <span>{timeZone}</span>
+        </div>
+        <div className="stock-alert-center">
+          <button
+            type="button"
+            className={`stock-alert-trigger ${stockAlerts.length ? 'has-alerts' : ''}`}
+            onClick={() => setStockAlertsOpen(open => !open)}
+            aria-label={`Stock alerts: ${stockAlerts.length}`}
+            aria-expanded={stockAlertsOpen}
+            aria-controls="stock-alert-panel"
+          >
+            <Bell size={18} />
+            {stockAlerts.length > 0 && <span className="stock-alert-count">{stockAlerts.length > 99 ? '99+' : stockAlerts.length}</span>}
+          </button>
+          {stockAlertsOpen && <section className="stock-alert-panel" id="stock-alert-panel" aria-label="Stock alerts">
+            <div className="stock-alert-panel-heading">
+              <div><strong>Stock alerts</strong><span>{stockAlerts.length} item{stockAlerts.length === 1 ? '' : 's'} need attention</span></div>
+              <button type="button" className="icon-button" onClick={() => void refreshStockAlerts(true)} aria-label="Refresh stock alerts" disabled={stockAlertsLoading}>
+                <RefreshCw size={15} className={stockAlertsLoading ? 'spin' : ''} />
+              </button>
+            </div>
+            {stockAlertsError && <p className="stock-alert-error" role="alert">{stockAlertsError}</p>}
+            {!stockAlertsError && !stockAlerts.length && <div className="stock-alert-empty">All active products are above their reorder levels.</div>}
+            {!!stockAlerts.length && <div className="stock-alert-list">
+              {stockAlerts.map(alert => <button
+                type="button"
+                key={alert.product_id}
+                className={`stock-alert-item ${alert.severity === 'out_of_stock' ? 'critical' : ''}`}
+                onClick={() => {
+                  setLowStockOnly(true);
+                  setInventorySearch(alert.name);
+                  setView('inventory');
+                  setStockAlertsOpen(false);
+                }}
+              >
+                <span className="stock-alert-icon"><Package size={16} /></span>
+                <span className="stock-alert-info"><strong>{alert.name}</strong><small>{alert.severity === 'out_of_stock' ? 'Out of stock' : 'Low stock'} · {alert.quantity} on hand · reorder at {alert.reorder_level}</small></span>
+                <span className="stock-alert-arrow">›</span>
+              </button>)}
+            </div>}
+            <button type="button" className="stock-alert-view-all" onClick={() => {
+              setLowStockOnly(true);
+              setInventorySearch('');
+              setView('inventory');
+              setStockAlertsOpen(false);
+            }}>View low-stock inventory</button>
+          </section>}
         </div>
         <div className="user-menu"><button className="settings-trigger" onClick={() => void openSettings()} aria-label="Open shop settings"><Settings size={17} /></button><div className="avatar">{user.fullName.slice(0, 2).toUpperCase()}</div><span>{user.fullName}</span><button className="text-button" onClick={() => { localStorage.clear(); setUser(null); }}>Sign out</button></div>
       </header>

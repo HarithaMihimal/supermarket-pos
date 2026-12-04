@@ -27,6 +27,10 @@ Managers and administrators can create branch-scoped automatic promotions or cou
 
 Migration `017_promotions_coupons.sql` creates the promotion records and stores the selected promotion and discount on each sale.
 
+## Automated stock alerts
+
+The POS shows a stock-alert bell for products at or below their branch reorder level, with out-of-stock items marked as critical. Alerts update on a one-minute interval, when the application becomes visible, and immediately after stock-changing checkout, receiving, return, transfer, and adjustment actions. Selecting an alert opens the low-stock inventory view. Alerts are calculated from current inventory and are not emailed or stored as a separate notification history.
+
 ## Time zones and date handling
 
 The application stores event timestamps as PostgreSQL `TIMESTAMPTZ` values, so each event represents one absolute instant. The browser sends its IANA time zone with API requests; timestamps, daily dashboard totals, and date-based report filters are then displayed or calculated in that zone. The live clock in the top bar shows the browser's local date, time, and time zone. Date-only values such as purchase order dates remain calendar dates and are not converted between zones.
