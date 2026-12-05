@@ -34,3 +34,53 @@ The POS shows a stock-alert bell for products at or below their branch reorder l
 ## Time zones and date handling
 
 The application stores event timestamps as PostgreSQL `TIMESTAMPTZ` values, so each event represents one absolute instant. The browser sends its IANA time zone with API requests; timestamps, daily dashboard totals, and date-based report filters are then displayed or calculated in that zone. The live clock in the top bar shows the browser's local date, time, and time zone. Date-only values such as purchase order dates remain calendar dates and are not converted between zones.
+
+## Development
+
+### Requirements
+
+- Node.js 20 or newer
+- PostgreSQL
+
+### Backend
+
+Create a backend environment file with:
+
+```env
+DATABASE_URL=postgresql://user:password@localhost:5432/supermarket
+JWT_SECRET=replace-with-a-long-random-secret
+FRONTEND_URL=http://localhost:5173
+PORT=5000
+```
+
+```powershell
+cd backend
+npm install
+npm run dev
+```
+
+The server automatically applies SQL migrations from `database/` before accepting traffic.
+
+### Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Set `VITE_API_URL` to an API URL ending in `/api` when it differs from the default `http://localhost:5000/api`.
+
+## Project layout
+
+- `frontend/src/types` - shared frontend domain types
+- `frontend/src/utils` - browser-independent formatting and validation helpers
+- `frontend/src/services` - HTTP client configuration
+- `backend/src/app.ts` - Express middleware and route composition
+- `backend/src/routes` - HTTP route definitions
+- `backend/src/controllers` - request/response orchestration
+- `backend/src/services` - business logic
+- `backend/src/repositories` - PostgreSQL queries
+- `backend/src/schemas` - Zod request validation
+- `database/` - ordered SQL migrations
+
